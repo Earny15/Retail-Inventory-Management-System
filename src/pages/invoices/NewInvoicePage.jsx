@@ -9,6 +9,8 @@ import { uploadInvoicePDFToStorage } from '../../services/invoicePdfService'
 import { logInvoiceActivity, buildEditDiff } from '../../services/invoiceActivityService'
 import { parseMasterSeries, parseSeriesNumber } from '../../utils/invoiceNumber'
 import PageHeader from '../../components/shared/PageHeader'
+import BalanceSection from '../../components/shared/BalanceSection'
+import { initBalance, balanceDbFields } from '../../utils/balance'
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card'
 import Button from '../../components/ui/Button'
 import Input from '../../components/ui/Input'
@@ -163,6 +165,7 @@ export default function NewInvoicePage() {
     { id: initialItemId, sku_id: null, hsn_code: '', qty: '', unit: '', sellingPrice: 0, gst_rate: 18, included: true }
   ])
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [balance, setBalance] = useState(() => initBalance(null))
 
   // Accordion: only one mobile card expanded at a time. Latest-added is auto-expanded.
   const [expandedItemId, setExpandedItemId] = useState(initialItemId)
@@ -287,6 +290,7 @@ export default function NewInvoicePage() {
     setSelectedCustomerId(existingInvoice.customer_id)
     setInvoiceDate(existingInvoice.invoice_date)
     setDueDate(existingInvoice.due_date || '')
+    setBalance(initBalance(existingInvoice))
 
     const isIntra = (existingInvoice.cgst_amount || 0) > 0 || (existingInvoice.igst_amount || 0) === 0
     setGstType(isIntra ? 'INTRA' : 'INTER')
@@ -868,7 +872,8 @@ export default function NewInvoicePage() {
           igst_amount: summary.totalIgst,
           total_gst_amount: summary.totalCgst + summary.totalSgst + summary.totalIgst,
           total_amount: summary.grandTotal,
-          due_date: dueDate || null
+          due_date: dueDate || null,
+          ...balanceDbFields(balance, summary.grandTotal, existingInvoice)
         })
         .eq('id', editingInvoiceId)
       if (updErr) throw updErr
@@ -1010,6 +1015,7 @@ export default function NewInvoicePage() {
           total_gst_amount: summary.totalCgst + summary.totalSgst + summary.totalIgst,
           total_amount: summary.grandTotal,
           due_date: dueDate || null,
+          ...balanceDbFields(balance, summary.grandTotal, null),
           notes: null,
           created_by: user?.id
         })
@@ -1816,6 +1822,8 @@ export default function NewInvoicePage() {
             </div>
           </CardContent>
         </Card>
+
+        <BalanceSection balance={balance} onChange={setBalance} billTotal={summary.grandTotal} />
 
         {/* Actions */}
         <div className="flex justify-end gap-4">

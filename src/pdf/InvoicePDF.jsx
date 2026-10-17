@@ -278,6 +278,30 @@ const styles = StyleSheet.create({
     fontSize: 8,
     marginBottom: 1
   },
+  balanceRow: {
+    borderBottom: B,
+    padding: 5,
+    paddingHorizontal: 6,
+    alignItems: 'flex-end'
+  },
+  balanceTable: {
+    width: '45%',
+    border: `0.5pt solid ${COLORS.border}`
+  },
+  balanceLine: {
+    flexDirection: 'row',
+    paddingVertical: 3,
+    paddingHorizontal: 6,
+    borderBottom: `0.5pt solid ${COLORS.border}`
+  },
+  balanceLabel: {
+    flex: 1,
+    fontSize: 8
+  },
+  balanceValue: {
+    fontSize: 8,
+    textAlign: 'right'
+  },
   footerRow: {
     flexDirection: 'row',
     minHeight: 80
@@ -658,6 +682,26 @@ function InvoicePDFDocument({ invoice, company, vehicleNo, ewayBillNo, logoDataU
                   {company.ifsc_code ? `              IFSC : ${company.ifsc_code}` : ''}
                 </Text>
               )}
+            </View>
+          )}
+
+          {/* Balance (optional) */}
+          {invoice.show_balance && (
+            <View style={styles.balanceRow} wrap={false}>
+              <View style={styles.balanceTable}>
+                <View style={styles.balanceLine}>
+                  <Text style={styles.balanceLabel}>Current Bill Value</Text>
+                  <Text style={styles.balanceValue}>{fmt(invoice.balance_current_bill ?? invoice.total_amount)}</Text>
+                </View>
+                <View style={styles.balanceLine}>
+                  <Text style={styles.balanceLabel}>Old Balance</Text>
+                  <Text style={styles.balanceValue}>{fmt(invoice.balance_old)}</Text>
+                </View>
+                <View style={[styles.balanceLine, { borderBottom: 0, backgroundColor: COLORS.tableHeaderBg }]}>
+                  <Text style={[styles.balanceLabel, { fontFamily: 'Helvetica-Bold' }]}>Total Balance</Text>
+                  <Text style={[styles.balanceValue, { fontFamily: 'Helvetica-Bold' }]}>{fmt(invoice.balance_total)}</Text>
+                </View>
+              </View>
             </View>
           )}
 

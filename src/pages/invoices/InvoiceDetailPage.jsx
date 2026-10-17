@@ -16,6 +16,7 @@ import { downloadInvoicePDF, blobToDataUri } from '../../pdf/InvoicePDF'
 import { uploadInvoicePDFToStorage } from '../../services/invoicePdfService'
 import { sendWhatsAppInvoice, extractPdfFilename } from '../../services/twilioService'
 import { logInvoiceActivity } from '../../services/invoiceActivityService'
+import { balanceDbFields } from '../../utils/balance'
 import {
   nextNoteKeepingNumber,
   recomputeCustomerInvoiceSeries,
@@ -227,6 +228,10 @@ export default function InvoiceDetailPage() {
           total_amount: nkTotal,
           converted_from_invoice_id: invoice.id,
           converted_from_invoice_number: invoice.invoice_number,
+          ...(invoice.show_balance ? balanceDbFields(
+            { enabled: true, currentBill: null, oldBalance: invoice.balance_old },
+            nkTotal, null
+          ) : {}),
           created_by: user?.id
         })
         .select()

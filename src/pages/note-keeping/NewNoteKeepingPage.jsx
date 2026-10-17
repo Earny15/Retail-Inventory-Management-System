@@ -11,6 +11,8 @@ import Input from '../../components/ui/Input'
 import Select from '../../components/ui/Select'
 import { Spinner } from '../../components/ui/Spinner'
 import { Table, TableHead, TableBody, TableRow, TableHeader, TableCell } from '../../components/ui/Table'
+import BalanceSection from '../../components/shared/BalanceSection'
+import { initBalance, balanceDbFields } from '../../utils/balance'
 import { Plus, Trash2, CheckCircle, ChevronDown, ChevronUp } from 'lucide-react'
 import toast from 'react-hot-toast'
 
@@ -35,6 +37,7 @@ export default function NewNoteKeepingPage() {
     { id: initialItemId, sku_id: null, qty: '', unit: '', rate: 0 }
   ])
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [balance, setBalance] = useState(() => initBalance(null))
 
   const [expandedItemId, setExpandedItemId] = useState(initialItemId)
   const itemRefs = useRef({})
@@ -82,6 +85,7 @@ export default function NewNoteKeepingPage() {
     setSelectedCustomerId(existing.customer_id)
     setInvoiceDate(existing.invoice_date)
     setDueDate(existing.due_date || '')
+    setBalance(initBalance(existing))
     const dbItems = existing.note_keeping_invoice_items || []
     const mapped = dbItems.length
       ? dbItems.map((it, idx) => ({
@@ -181,6 +185,7 @@ export default function NewNoteKeepingPage() {
           customer_id: selectedCustomerId,
           status: 'ACTIVE',
           total_amount: summary.total,
+          ...balanceDbFields(balance, summary.total, null),
           created_by: user?.id
         })
         .select()
@@ -241,7 +246,8 @@ export default function NewNoteKeepingPage() {
           invoice_date: invoiceDate,
           due_date: dueDate || null,
           customer_id: selectedCustomerId,
-          total_amount: summary.total
+          total_amount: summary.total,
+          ...balanceDbFields(balance, summary.total, existing)
         })
         .eq('id', editingId)
       if (updErr) throw updErr
@@ -511,6 +517,8 @@ export default function NewNoteKeepingPage() {
             </div>
           </CardContent>
         </Card>
+
+        <BalanceSection balance={balance} onChange={setBalance} billTotal={summary.total} />
 
         <div className="flex justify-end gap-4">
           <Button variant="outline" onClick={() => navigate(isEditMode ? `/note-keeping/${editingId}` : '/note-keeping')}>Cancel</Button>

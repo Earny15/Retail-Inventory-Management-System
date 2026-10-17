@@ -17,6 +17,8 @@ import { uploadInvoicePDFToStorage } from '../../services/invoicePdfService'
 import { sendWhatsAppInvoice, extractPdfFilename } from '../../services/twilioService'
 import { logInvoiceActivity } from '../../services/invoiceActivityService'
 import { balanceDbFields } from '../../utils/balance'
+import { BalanceDetails } from '../../components/shared/BalanceSection'
+import CollapsibleCard from '../../components/shared/CollapsibleCard'
 import {
   nextNoteKeepingNumber,
   recomputeCustomerInvoiceSeries,
@@ -818,15 +820,10 @@ export default function InvoiceDetailPage() {
           </CardContent>
         </Card>
 
-        {/* Activity Log */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center">
-              <FileText className="h-5 w-5 mr-2" />
-              Activity Log
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
+        <BalanceDetails record={invoice} />
+
+        {/* Activity Log (collapsed by default) */}
+        <CollapsibleCard title="Activity Log" icon={FileText} count={activityLog.length}>
             {activityLog.length === 0 ? (
               <p className="text-sm text-gray-500">
                 No activity recorded yet. New entries will appear here as the invoice is edited or its status changes.
@@ -888,8 +885,7 @@ export default function InvoiceDetailPage() {
                 })}
               </ol>
             )}
-          </CardContent>
-        </Card>
+        </CollapsibleCard>
 
         {/* Excluded Items */}
         {excludedItems.length > 0 && (

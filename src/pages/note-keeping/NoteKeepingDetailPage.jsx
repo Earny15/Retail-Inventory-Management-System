@@ -14,6 +14,8 @@ import { Table, TableHead, TableBody, TableRow, TableHeader, TableCell } from '.
 import { Spinner } from '../../components/ui/Spinner'
 import { downloadNoteKeepingPDF, blobToDataUri } from '../../pdf/NoteKeepingPDF'
 import { logNoteKeepingActivity } from '../../services/noteKeepingService'
+import { BalanceDetails } from '../../components/shared/BalanceSection'
+import CollapsibleCard from '../../components/shared/CollapsibleCard'
 import { ArrowLeft, Calendar, Building, FileText, AlertTriangle, XCircle, Download, Pencil } from 'lucide-react'
 import toast from 'react-hot-toast'
 
@@ -290,9 +292,9 @@ export default function NoteKeepingDetailPage() {
           </CardContent>
         </Card>
 
-        <Card>
-          <CardHeader><CardTitle className="flex items-center"><FileText className="h-5 w-5 mr-2" />Activity Log</CardTitle></CardHeader>
-          <CardContent>
+        <BalanceDetails record={invoice} />
+
+        <CollapsibleCard title="Activity Log" icon={FileText} count={activityLog.length}>
             {activityLog.length === 0 ? (
               <p className="text-sm text-gray-500">No activity yet.</p>
             ) : (
@@ -343,8 +345,7 @@ export default function NoteKeepingDetailPage() {
                 })}
               </ol>
             )}
-          </CardContent>
-        </Card>
+        </CollapsibleCard>
       </div>
 
       <Modal isOpen={cancelOpen} onClose={() => setCancelOpen(false)} title="Cancel Note Keeping" size="md">

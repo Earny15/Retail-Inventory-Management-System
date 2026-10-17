@@ -1,6 +1,7 @@
 import React from 'react'
 import { Document, Page, Text, View, Image, StyleSheet, pdf } from '@react-pdf/renderer'
 import { currencyToWords } from '../utils/numberToWords'
+import BalanceSummaryPDF from './BalanceSummaryPDF'
 
 const COLORS = {
   primary: '#1a365d',
@@ -37,11 +38,6 @@ const styles = StyleSheet.create({
   totalLabel: { flex: 1, fontSize: 10, fontFamily: 'Helvetica-Bold' },
   totalValue: { fontSize: 12, fontFamily: 'Helvetica-Bold', color: COLORS.primary },
   words: { padding: 10, fontSize: 9 },
-  balance: { padding: 10, borderTop: B, alignItems: 'flex-end' },
-  balanceTable: { width: '50%', border: `0.5pt solid ${COLORS.border}` },
-  balanceLine: { flexDirection: 'row', paddingVertical: 4, paddingHorizontal: 8, borderBottom: `0.5pt solid ${COLORS.border}` },
-  balanceLabel: { flex: 1, fontSize: 9 },
-  balanceValue: { fontSize: 9, textAlign: 'right' },
   footer: { padding: 8, fontSize: 7, color: COLORS.textLight, textAlign: 'center', borderTop: B }
 })
 
@@ -149,30 +145,12 @@ function NoteKeepingPDFDocument({ invoice, company, logoDataUri }) {
             <Text style={styles.totalValue}>Rs. {fmt(total)}</Text>
           </View>
 
-          {/* Balance (optional) */}
-          {invoice.show_balance && (
-            <View style={styles.balance} wrap={false}>
-              <View style={styles.balanceTable}>
-                <View style={styles.balanceLine}>
-                  <Text style={styles.balanceLabel}>Current Bill Value</Text>
-                  <Text style={styles.balanceValue}>Rs. {fmt(invoice.balance_current_bill ?? total)}</Text>
-                </View>
-                <View style={styles.balanceLine}>
-                  <Text style={styles.balanceLabel}>Old Balance</Text>
-                  <Text style={styles.balanceValue}>Rs. {fmt(invoice.balance_old)}</Text>
-                </View>
-                <View style={[styles.balanceLine, { borderBottom: 0, backgroundColor: COLORS.tableHeaderBg }]}>
-                  <Text style={[styles.balanceLabel, { fontFamily: 'Helvetica-Bold' }]}>Total Balance</Text>
-                  <Text style={[styles.balanceValue, { fontFamily: 'Helvetica-Bold', color: COLORS.primary }]}>Rs. {fmt(invoice.balance_total)}</Text>
-                </View>
-              </View>
-            </View>
-          )}
-
           {company?.invoice_footer ? (
             <View style={styles.footer}><Text>{company.invoice_footer}</Text></View>
           ) : null}
         </View>
+
+        <BalanceSummaryPDF record={invoice} billTotal={total} />
       </Page>
     </Document>
   )

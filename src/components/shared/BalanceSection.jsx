@@ -6,6 +6,34 @@ const formatCurrency = (amount) => new Intl.NumberFormat('en-IN', {
   style: 'currency', currency: 'INR', minimumFractionDigits: 2
 }).format(amount || 0)
 
+/** Read-only view for detail pages. Renders nothing when the section is off. */
+export function BalanceDetails({ record }) {
+  if (!record?.show_balance) return null
+  const rows = [
+    ['Current Bill Value', record.balance_current_bill ?? record.total_amount],
+    ['Old Balance', record.balance_old]
+  ]
+  return (
+    <Card>
+      <CardHeader><CardTitle>Balance Details</CardTitle></CardHeader>
+      <CardContent>
+        <div className="bg-gray-50 rounded-lg p-6 space-y-3 md:max-w-md md:ml-auto">
+          {rows.map(([label, value]) => (
+            <div key={label} className="flex justify-between text-sm">
+              <span>{label}:</span>
+              <span className="font-medium">{formatCurrency(value)}</span>
+            </div>
+          ))}
+          <div className="border-t pt-3 flex justify-between text-lg font-bold">
+            <span>Total Balance:</span>
+            <span className="text-navy-600">{formatCurrency(record.balance_total)}</span>
+          </div>
+        </div>
+      </CardContent>
+    </Card>
+  )
+}
+
 export default function BalanceSection({ balance, onChange, billTotal }) {
   const { currentBill, total } = resolveBalance(balance, billTotal)
   const set = (patch) => onChange({ ...balance, ...patch })

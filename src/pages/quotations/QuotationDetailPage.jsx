@@ -11,6 +11,8 @@ import { Modal } from '../../components/ui/Modal'
 import { Table, TableHead, TableBody, TableRow, TableHeader, TableCell } from '../../components/ui/Table'
 import { Spinner } from '../../components/ui/Spinner'
 import { downloadQuotationPDF } from '../../pdf/QuotationPDF'
+import { BillShipToDetails } from '../../components/shared/BillShipToSection'
+import { withShipTo } from '../../services/customerLocationService'
 import {
   ArrowLeft, Calendar, Building, FileText, AlertTriangle, XCircle, Download
 } from 'lucide-react'
@@ -66,7 +68,7 @@ export default function QuotationDetailPage() {
         .eq('id', id)
         .single()
       if (error) throw error
-      return data
+      return withShipTo(data)
     },
     enabled: !!id
   })
@@ -225,20 +227,7 @@ export default function QuotationDetailPage() {
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-3">
-              <div>
-                <div className="text-sm text-gray-600">Name</div>
-                <div className="font-medium">{customer.customer_name || 'N/A'}</div>
-              </div>
-              <div>
-                <div className="text-sm text-gray-600">Location</div>
-                <div>{customer.billing_city}, {customer.billing_state}</div>
-              </div>
-              {customer.phone && (
-                <div>
-                  <div className="text-sm text-gray-600">Phone</div>
-                  <div>{customer.phone}</div>
-                </div>
-              )}
+              <BillShipToDetails customer={customer} shipTo={quotation.ship_to} />
             </CardContent>
           </Card>
         </div>

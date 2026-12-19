@@ -3,6 +3,8 @@ import { useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { supabase } from '../../services/supabase'
 import { useQuotations } from '../../hooks/useQuotations'
+import { useCustomerLocations } from '../../hooks/useCustomerLocations'
+import BillShipToSection from '../../components/shared/BillShipToSection'
 import { currencyToWords } from '../../utils/numberToWords'
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card'
 import Button from '../../components/ui/Button'
@@ -28,6 +30,7 @@ export default function NewQuotationPage() {
   const { createQuotation, isCreating } = useQuotations()
 
   const [selectedCustomerId, setSelectedCustomerId] = useState(null)
+  const [shipToLocationId, setShipToLocationId] = useState(null) // null = customer's own address
   const [quotationDate, setQuotationDate] = useState(todayISO())
   const [validityDate, setValidityDate] = useState('')
   const [notes, setNotes] = useState('')
@@ -35,13 +38,13 @@ export default function NewQuotationPage() {
     { id: Date.now(), sku_id: null, qty: '', unit: '', sellingPrice: 0 }
   ])
 
-  // Fetch customers
+  // Fetch customers (full rows: the Bill To panel shows the whole billing address)
   const { data: customers = [] } = useQuery({
     queryKey: ['customers'],
     queryFn: async () => {
       const { data, error } = await supabase
         .from('customers')
-        .select('id, customer_name, phone, billing_city, billing_state')
+        .select('*')
         .order('customer_name')
       if (error) throw error
       return data
@@ -73,11 +76,24 @@ export default function NewQuotationPage() {
     [customers, selectedCustomerId]
   )
 
+  const { locations: customerLocations, defaultLocationId } = useCustomerLocations(selectedCustomerId)
+  // Ship To actually used: the user's pick, else the customer's Main Address
+  const shipToId = shipToLocationId || defaultLocationId
+
+  // A new customer means a new set of locations: back to their Main Address
+  const selectCustomer = (customerId) => {
+    setSelectedCustomerId(customerId)
+    setShipToLocationId(null)
+  }
+
+  // Sorted here: the shared customers cache may arrive in any order
   const customerOptions = useMemo(() =>
-    customers.map(c => ({
-      value: c.id,
-      label: `${c.customer_name} - ${c.billing_city || ''}`
-    })),
+    customers
+      .map(c => ({
+        value: c.id,
+        label: `${c.customer_name} - ${c.billing_city || ''}`
+      }))
+      .sort((a, b) => a.label.localeCompare(b.label)),
     [customers]
   )
 
@@ -149,6 +165,7 @@ export default function NewQuotationPage() {
     try {
       const quotation = await createQuotation({
         customerId: selectedCustomerId,
+        shipToLocationId: shipToId,
         quotationDate,
         validityDate: validityDate || null,
         notes,
@@ -187,7 +204,7 @@ export default function NewQuotationPage() {
                 required
                 options={customerOptions}
                 value={customerOptions.find(o => o.value === selectedCustomerId) || null}
-                onChange={(selected) => setSelectedCustomerId(selected?.value || null)}
+                onChange={(selected) => selectCustomer(selected?.value || null)}
                 placeholder="Search customer..."
               />
               <div className="grid grid-cols-2 gap-4">
@@ -207,26 +224,12 @@ export default function NewQuotationPage() {
               </div>
             </div>
 
-            {selectedCustomer && (
-              <div className="mt-4 p-4 bg-gray-50 rounded-lg">
-                <div className="grid grid-cols-2 md:grid-cols-3 gap-3 text-sm">
-                  <div>
-                    <span className="text-gray-500">Name:</span>
-                    <p className="font-medium">{selectedCustomer.customer_name}</p>
-                  </div>
-                  <div>
-                    <span className="text-gray-500">Location:</span>
-                    <p className="font-medium">{selectedCustomer.billing_city}, {selectedCustomer.billing_state}</p>
-                  </div>
-                  {selectedCustomer.phone && (
-                    <div>
-                      <span className="text-gray-500">Phone:</span>
-                      <p className="font-medium">{selectedCustomer.phone}</p>
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
+            <BillShipToSection
+              customer={selectedCustomer}
+              locations={customerLocations}
+              shipToLocationId={shipToId}
+              onShipToChange={setShipToLocationId}
+            />
           </CardContent>
         </Card>
 

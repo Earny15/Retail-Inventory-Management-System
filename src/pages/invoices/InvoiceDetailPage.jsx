@@ -18,6 +18,8 @@ import { sendWhatsAppInvoice, extractPdfFilename } from '../../services/twilioSe
 import { logInvoiceActivity } from '../../services/invoiceActivityService'
 import { balanceDbFields } from '../../utils/balance'
 import { BalanceDetails } from '../../components/shared/BalanceSection'
+import { BillShipToDetails } from '../../components/shared/BillShipToSection'
+import { withShipTo, shipToDbField } from '../../services/customerLocationService'
 import CollapsibleCard from '../../components/shared/CollapsibleCard'
 import {
   nextNoteKeepingNumber,
@@ -121,7 +123,7 @@ export default function InvoiceDetailPage() {
         .eq('id', id)
         .single()
       if (error) throw error
-      return data
+      return withShipTo(data)
     },
     enabled: !!id
   })
@@ -226,6 +228,7 @@ export default function InvoiceDetailPage() {
           invoice_date: invoice.invoice_date,
           due_date: invoice.due_date,
           customer_id: invoice.customer_id,
+          ...shipToDbField(invoice.ship_to_location_id),
           status: 'ACTIVE',
           total_amount: nkTotal,
           converted_from_invoice_id: invoice.id,
@@ -623,28 +626,7 @@ export default function InvoiceDetailPage() {
             </CardHeader>
             <CardContent className="space-y-3">
               {invoice.customers ? (
-                <>
-                  <div>
-                    <div className="text-sm text-gray-600">Name</div>
-                    <div className="font-medium">{invoice.customers.customer_name}</div>
-                  </div>
-                  <div>
-                    <div className="text-sm text-gray-600">Location</div>
-                    <div>{invoice.customers.billing_city}, {invoice.customers.billing_state}</div>
-                  </div>
-                  {invoice.customers.gstin && (
-                    <div>
-                      <div className="text-sm text-gray-600">GSTIN</div>
-                      <div className="font-mono">{invoice.customers.gstin}</div>
-                    </div>
-                  )}
-                  {invoice.customers.phone && (
-                    <div>
-                      <div className="text-sm text-gray-600">Phone</div>
-                      <div>{invoice.customers.phone}</div>
-                    </div>
-                  )}
-                </>
+                <BillShipToDetails customer={invoice.customers} shipTo={invoice.ship_to} />
               ) : (
                 <p className="text-gray-500">Customer information not available</p>
               )}

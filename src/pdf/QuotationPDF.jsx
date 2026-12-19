@@ -3,6 +3,8 @@ import {
   Document, Page, Text, View, StyleSheet, pdf
 } from '@react-pdf/renderer'
 import { currencyToWords } from '../utils/numberToWords'
+import { shipToParty } from '../utils/customerAddress'
+import { withShipTo } from '../services/customerLocationService'
 
 const COLORS = {
   primary: '#1a365d',
@@ -85,6 +87,15 @@ const styles = StyleSheet.create({
   },
   customerSection: {
     borderBottom: B,
+    padding: 5,
+    paddingHorizontal: 6
+  },
+  customerRow: {
+    flexDirection: 'row',
+    borderBottom: B
+  },
+  customerCell: {
+    width: '50%',
     padding: 5,
     paddingHorizontal: 6
   },
@@ -248,6 +259,18 @@ function QuotationPDFDocument({ quotation, company }) {
   const companyCityState = [company?.city, company?.state, company?.pincode ? `- ${company.pincode}` : ''].filter(Boolean).join(', ')
   const customerAddress = [customer.billing_address_line1, customer.billing_address_line2].filter(Boolean).join(', ')
   const customerCityState = [customer.billing_city, customer.billing_state, customer.billing_pincode].filter(Boolean).join(', ')
+  // Only when shipping to a site other than the Main Address; otherwise the
+  // single "To" block prints as before
+  const shipTo = quotation.ship_to && !quotation.ship_to.is_default ? shipToParty(customer, quotation.ship_to) : null
+
+  const customerLines = (
+    <>
+      <Text style={styles.customerName}>{customer.customer_name || 'N/A'}</Text>
+      {customerAddress && <Text style={styles.customerText}>{customerAddress}</Text>}
+      {customerCityState && <Text style={styles.customerText}>{customerCityState}</Text>}
+      {customer.phone && <Text style={styles.customerText}>Phone: {customer.phone}</Text>}
+    </>
+  )
 
   return (
     <Document>
@@ -307,13 +330,27 @@ function QuotationPDFDocument({ quotation, company }) {
           </View>
 
           {/* Customer */}
-          <View style={styles.customerSection}>
-            <Text style={styles.customerLabel}>To :</Text>
-            <Text style={styles.customerName}>{customer.customer_name || 'N/A'}</Text>
-            {customerAddress && <Text style={styles.customerText}>{customerAddress}</Text>}
-            {customerCityState && <Text style={styles.customerText}>{customerCityState}</Text>}
-            {customer.phone && <Text style={styles.customerText}>Phone: {customer.phone}</Text>}
-          </View>
+          {shipTo ? (
+            <View style={styles.customerRow}>
+              <View style={[styles.customerCell, { borderRight: B }]}>
+                <Text style={styles.customerLabel}>Bill to :</Text>
+                {customerLines}
+              </View>
+              <View style={styles.customerCell}>
+                <Text style={styles.customerLabel}>Ship to :</Text>
+                <Text style={styles.customerName}>{shipTo.name || 'N/A'}</Text>
+                {shipTo.locationName && <Text style={[styles.customerText, { fontFamily: 'Helvetica-Bold' }]}>{shipTo.locationName}</Text>}
+                {shipTo.address && <Text style={styles.customerText}>{shipTo.address}</Text>}
+                {shipTo.cityState && <Text style={styles.customerText}>{shipTo.cityState}</Text>}
+                {shipTo.phone && <Text style={styles.customerText}>Phone: {shipTo.phone}</Text>}
+              </View>
+            </View>
+          ) : (
+            <View style={styles.customerSection}>
+              <Text style={styles.customerLabel}>To :</Text>
+              {customerLines}
+            </View>
+          )}
 
           {/* ITEMS TABLE */}
           <View style={styles.table}>
@@ -406,6 +443,7 @@ function QuotationPDFDocument({ quotation, company }) {
 }
 
 export async function downloadQuotationPDF(quotation, company) {
+  quotation = await withShipTo(quotation)
   const blob = await pdf(
     <QuotationPDFDocument quotation={quotation} company={company} />
   ).toBlob()

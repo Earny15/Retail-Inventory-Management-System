@@ -18,6 +18,7 @@ import { Table, TableHead, TableBody, TableRow, TableHeader, TableCell } from '.
 import { Spinner } from '../../components/ui/Spinner'
 import { downloadInvoicePDF, blobToDataUri } from '../../pdf/InvoicePDF'
 import { uploadInvoicePDFToStorage } from '../../services/invoicePdfService'
+import { attachShipTo } from '../../services/customerLocationService'
 import { generateInvoiceReportPDF, generateInvoiceReportCSV } from '../../utils/reportGenerator'
 import {
   Plus,
@@ -323,8 +324,9 @@ export default function InvoiceListPage() {
       if (endDate) q = q.lte('invoice_date', endDate)
       if (searchTerm) q = q.ilike('invoice_number', `%${searchTerm}%`)
 
-      const { data: rows, error } = await q
+      const { data: rawRows, error } = await q
       if (error) throw error
+      const rows = await attachShipTo(rawRows || [])
       if (!rows || rows.length === 0) {
         toast.error('No invoices to download for the current filters.')
         return

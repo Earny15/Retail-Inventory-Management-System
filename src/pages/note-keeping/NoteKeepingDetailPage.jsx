@@ -15,6 +15,8 @@ import { Spinner } from '../../components/ui/Spinner'
 import { downloadNoteKeepingPDF, blobToDataUri } from '../../pdf/NoteKeepingPDF'
 import { logNoteKeepingActivity } from '../../services/noteKeepingService'
 import { BalanceDetails } from '../../components/shared/BalanceSection'
+import { BillShipToDetails } from '../../components/shared/BillShipToSection'
+import { withShipTo } from '../../services/customerLocationService'
 import CollapsibleCard from '../../components/shared/CollapsibleCard'
 import { ArrowLeft, Calendar, Building, FileText, AlertTriangle, XCircle, Download, Pencil } from 'lucide-react'
 import toast from 'react-hot-toast'
@@ -61,7 +63,7 @@ export default function NoteKeepingDetailPage() {
         .eq('id', id)
         .single()
       if (error) throw error
-      return data
+      return withShipTo(data)
     },
     enabled: !!id
   })
@@ -218,11 +220,7 @@ export default function NoteKeepingDetailPage() {
             <CardHeader><CardTitle className="flex items-center"><Building className="h-5 w-5 mr-2" />Party</CardTitle></CardHeader>
             <CardContent className="space-y-3">
               {invoice.customers ? (
-                <>
-                  <div><div className="text-sm text-gray-600">Name</div><div className="font-medium">{invoice.customers.customer_name}</div></div>
-                  <div><div className="text-sm text-gray-600">Location</div><div>{invoice.customers.billing_city}, {invoice.customers.billing_state}</div></div>
-                  {invoice.customers.phone && <div><div className="text-sm text-gray-600">Phone</div><div>{invoice.customers.phone}</div></div>}
-                </>
+                <BillShipToDetails customer={invoice.customers} shipTo={invoice.ship_to} />
               ) : <p className="text-gray-500">No customer linked (memo entry)</p>}
             </CardContent>
           </Card>

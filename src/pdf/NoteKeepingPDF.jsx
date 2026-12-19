@@ -1,6 +1,8 @@
 import React from 'react'
 import { Document, Page, Text, View, Image, StyleSheet, pdf } from '@react-pdf/renderer'
 import { currencyToWords } from '../utils/numberToWords'
+import { shipToParty } from '../utils/customerAddress'
+import { withShipTo } from '../services/customerLocationService'
 import BalanceSummaryPDF from './BalanceSummaryPDF'
 
 const COLORS = {
@@ -27,6 +29,8 @@ const styles = StyleSheet.create({
   metaLabel: { fontSize: 7, color: COLORS.textLight, marginBottom: 2 },
   metaValue: { fontSize: 10, fontFamily: 'Helvetica-Bold' },
   section: { padding: 10, borderBottom: B },
+  partyRow: { flexDirection: 'row', borderBottom: B },
+  partyCell: { flex: 1, padding: 10 },
   sectionTitle: { fontSize: 8, fontFamily: 'Helvetica-Bold', color: COLORS.textLight, marginBottom: 4 },
   table: { marginTop: 4 },
   tRow: { flexDirection: 'row', borderTop: `0.5pt solid ${COLORS.lightBorder}` },
@@ -51,9 +55,25 @@ const formatDate = (dateStr) => {
   return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`
 }
 
+function CustomerLines({ customer }) {
+  return (
+    <>
+      <Text style={{ fontFamily: 'Helvetica-Bold' }}>{customer.customer_name}</Text>
+      {customer.billing_address_line1 && <Text>{customer.billing_address_line1}</Text>}
+      {[customer.billing_city, customer.billing_state, customer.billing_pincode].filter(Boolean).length > 0 && (
+        <Text>{[customer.billing_city, customer.billing_state, customer.billing_pincode].filter(Boolean).join(', ')}</Text>
+      )}
+      {customer.phone && <Text>Phone: {customer.phone}</Text>}
+    </>
+  )
+}
+
 function NoteKeepingPDFDocument({ invoice, company, logoDataUri }) {
   const items = invoice.note_keeping_invoice_items || []
   const customer = invoice.customers || {}
+  // Only when shipping to a site other than the Main Address; otherwise the
+  // single PARTY block prints as before
+  const shipTo = invoice.ship_to && !invoice.ship_to.is_default ? shipToParty(customer, invoice.ship_to) : null
   const total = items.reduce((s, i) => s + (Number(i.amount) || 0), 0)
   const companyAddress = [company?.address_line1, company?.address_line2, company?.city, company?.state, company?.pincode].filter(Boolean).join(', ')
 
@@ -88,15 +108,26 @@ function NoteKeepingPDFDocument({ invoice, company, logoDataUri }) {
           </View>
 
           {/* Customer */}
-          {customer?.customer_name && (
+          {customer?.customer_name && !shipTo && (
             <View style={styles.section}>
               <Text style={styles.sectionTitle}>PARTY</Text>
-              <Text style={{ fontFamily: 'Helvetica-Bold' }}>{customer.customer_name}</Text>
-              {customer.billing_address_line1 && <Text>{customer.billing_address_line1}</Text>}
-              {[customer.billing_city, customer.billing_state, customer.billing_pincode].filter(Boolean).length > 0 && (
-                <Text>{[customer.billing_city, customer.billing_state, customer.billing_pincode].filter(Boolean).join(', ')}</Text>
-              )}
-              {customer.phone && <Text>Phone: {customer.phone}</Text>}
+              <CustomerLines customer={customer} />
+            </View>
+          )}
+          {customer?.customer_name && shipTo && (
+            <View style={styles.partyRow}>
+              <View style={[styles.partyCell, { borderRight: B }]}>
+                <Text style={styles.sectionTitle}>BILL TO</Text>
+                <CustomerLines customer={customer} />
+              </View>
+              <View style={styles.partyCell}>
+                <Text style={styles.sectionTitle}>SHIP TO</Text>
+                <Text style={{ fontFamily: 'Helvetica-Bold' }}>{shipTo.name}</Text>
+                {shipTo.locationName && <Text style={{ fontFamily: 'Helvetica-Bold' }}>{shipTo.locationName}</Text>}
+                {shipTo.address && <Text>{shipTo.address}</Text>}
+                {shipTo.cityState && <Text>{shipTo.cityState}</Text>}
+                {shipTo.phone && <Text>Phone: {shipTo.phone}</Text>}
+              </View>
             </View>
           )}
 
@@ -160,6 +191,7 @@ export default NoteKeepingPDFDocument
 
 /** Helper: trigger a browser download of the NK PDF. */
 export async function downloadNoteKeepingPDF(invoice, company, { logoDataUri } = {}) {
+  invoice = await withShipTo(invoice)
   const blob = await pdf(
     React.createElement(NoteKeepingPDFDocument, { invoice, company, logoDataUri })
   ).toBlob()

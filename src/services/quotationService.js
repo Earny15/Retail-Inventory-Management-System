@@ -1,4 +1,5 @@
 import { supabase } from './supabase'
+import { shipToDbField } from './customerLocationService'
 
 function generateUID() {
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
@@ -44,7 +45,7 @@ export async function getQuotationById(id) {
   return data
 }
 
-export async function createQuotation({ customerId, quotationDate, validityDate, items, notes, userId }) {
+export async function createQuotation({ customerId, shipToLocationId = null, quotationDate, validityDate, items, notes, userId }) {
   // Generate unique UID
   let uid = generateUID()
   // Check for collision (unlikely but safe)
@@ -70,6 +71,7 @@ export async function createQuotation({ customerId, quotationDate, validityDate,
     .insert({
       quotation_uid: uid,
       customer_id: customerId,
+      ...shipToDbField(shipToLocationId),
       company_id: company?.id,
       quotation_date: quotationDate,
       validity_date: validityDate || null,

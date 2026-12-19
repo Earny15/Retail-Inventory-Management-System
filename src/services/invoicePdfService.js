@@ -2,12 +2,14 @@ import React from 'react'
 import { pdf } from '@react-pdf/renderer'
 import { supabase } from './supabase'
 import InvoicePDFDocument from '../pdf/InvoicePDF'
+import { withShipTo } from './customerLocationService'
 
 const BUCKET_NAME = 'invoice-pdfs'
 
 // Function to upload PDF to public storage and return public URL
 export async function uploadInvoicePDFToStorage(invoice, company, options = {}) {
   try {
+    invoice = await withShipTo(invoice)
     console.log('Generating PDF blob for invoice:', invoice?.invoice_number)
 
     // Generate PDF using the same React PDF renderer that "Download PDF" uses

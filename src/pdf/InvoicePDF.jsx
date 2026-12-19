@@ -9,6 +9,8 @@ import {
   pdf
 } from '@react-pdf/renderer'
 import { currencyToWords } from '../utils/numberToWords'
+import { billToParty, shipToParty } from '../utils/customerAddress'
+import { withShipTo } from '../services/customerLocationService'
 import BalanceSummaryPDF from './BalanceSummaryPDF'
 
 const COLORS = {
@@ -387,11 +389,10 @@ function InvoicePDFDocument({ invoice, company, vehicleNo, ewayBillNo, logoDataU
     taxGroups[rate].total += (Number(item.gst_amount) || 0)
   })
 
-  const billingAddress = [customer.billing_address_line1, customer.billing_address_line2].filter(Boolean).join(', ')
-  const billingCityState = [customer.billing_city, customer.billing_state, customer.billing_pincode].filter(Boolean).join(', ')
-  const shippingAddress = [customer.shipping_address_line1, customer.shipping_address_line2].filter(Boolean).join(', ')
-  const shippingCityState = [customer.shipping_city, customer.shipping_state, customer.shipping_pincode].filter(Boolean).join(', ')
-  const hasShipping = customer.shipping_address_line1 || customer.shipping_city
+  // Bill To = customer master; Ship To = chosen location (invoice.ship_to),
+  // else the customer's shipping address, else billing.
+  const billTo = billToParty(customer)
+  const shipTo = shipToParty(customer, invoice.ship_to)
   const companyAddress = [company?.address_line1, company?.address_line2].filter(Boolean).join(', ')
   const companyCityState = [company?.city, company?.state, company?.pincode ? `- ${company.pincode}` : ''].filter(Boolean).join(', ')
 
@@ -472,24 +473,16 @@ function InvoicePDFDocument({ invoice, company, vehicleNo, ewayBillNo, logoDataU
           <View style={styles.addressRow}>
             <View style={[styles.addressBlock, styles.addressBlockLeft]}>
               <Text style={styles.addressLabel}>Billed to :</Text>
-              <Text style={styles.addressName}>{customer.customer_name || 'N/A'}</Text>
-              {billingAddress && <Text style={styles.addressText}>{billingAddress}</Text>}
-              {billingCityState && <Text style={styles.addressText}>{billingCityState}</Text>}
+              <Text style={styles.addressName}>{billTo.name || 'N/A'}</Text>
+              {billTo.address && <Text style={styles.addressText}>{billTo.address}</Text>}
+              {billTo.cityState && <Text style={styles.addressText}>{billTo.cityState}</Text>}
             </View>
             <View style={styles.addressBlock}>
               <Text style={styles.addressLabel}>Shipped to :</Text>
-              <Text style={styles.addressName}>{customer.customer_name || 'N/A'}</Text>
-              {hasShipping ? (
-                <>
-                  {shippingAddress && <Text style={styles.addressText}>{shippingAddress}</Text>}
-                  {shippingCityState && <Text style={styles.addressText}>{shippingCityState}</Text>}
-                </>
-              ) : (
-                <>
-                  {billingAddress && <Text style={styles.addressText}>{billingAddress}</Text>}
-                  {billingCityState && <Text style={styles.addressText}>{billingCityState}</Text>}
-                </>
-              )}
+              <Text style={styles.addressName}>{shipTo.name || 'N/A'}</Text>
+              {shipTo.locationName && <Text style={[styles.addressText, { fontFamily: 'Helvetica-Bold' }]}>{shipTo.locationName}</Text>}
+              {shipTo.address && <Text style={styles.addressText}>{shipTo.address}</Text>}
+              {shipTo.cityState && <Text style={styles.addressText}>{shipTo.cityState}</Text>}
             </View>
           </View>
 
@@ -504,7 +497,7 @@ function InvoicePDFDocument({ invoice, company, vehicleNo, ewayBillNo, logoDataU
             <View style={styles.gstinBlock}>
               <Text>
                 <Text style={styles.gstinLabel}>GSTIN / UIN   :   </Text>
-                <Text style={styles.gstinValue}>{customer.gstin || 'N/A'}</Text>
+                <Text style={styles.gstinValue}>{shipTo.gstin || 'N/A'}</Text>
               </Text>
             </View>
           </View>
@@ -702,6 +695,7 @@ function InvoicePDFDocument({ invoice, company, vehicleNo, ewayBillNo, logoDataU
  * @param {Object} options - { vehicleNo, ewayBillNo, logoDataUri }
  */
 export async function downloadInvoicePDF(invoice, company, { vehicleNo, ewayBillNo, logoDataUri } = {}) {
+  invoice = await withShipTo(invoice)
   const blob = await pdf(
     <InvoicePDFDocument invoice={invoice} company={company} vehicleNo={vehicleNo} ewayBillNo={ewayBillNo} logoDataUri={logoDataUri || null} />
   ).toBlob()

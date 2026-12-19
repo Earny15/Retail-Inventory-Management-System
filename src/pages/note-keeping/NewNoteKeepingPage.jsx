@@ -12,6 +12,9 @@ import Select from '../../components/ui/Select'
 import { Spinner } from '../../components/ui/Spinner'
 import { Table, TableHead, TableBody, TableRow, TableHeader, TableCell } from '../../components/ui/Table'
 import BalanceSection from '../../components/shared/BalanceSection'
+import BillShipToSection from '../../components/shared/BillShipToSection'
+import { useCustomerLocations } from '../../hooks/useCustomerLocations'
+import { shipToDbField } from '../../services/customerLocationService'
 import { initBalance, balanceDbFields } from '../../utils/balance'
 import { Plus, Trash2, CheckCircle, ChevronDown, ChevronUp } from 'lucide-react'
 import toast from 'react-hot-toast'
@@ -30,6 +33,7 @@ export default function NewNoteKeepingPage() {
   const isEditMode = !!editingId
 
   const [selectedCustomerId, setSelectedCustomerId] = useState(null)
+  const [shipToLocationId, setShipToLocationId] = useState(null) // null = customer's own address
   const [invoiceDate, setInvoiceDate] = useState(todayISO())
   const [dueDate, setDueDate] = useState('')
   const initialItemId = useRef(Date.now()).current
@@ -46,9 +50,10 @@ export default function NewNoteKeepingPage() {
   const { data: customers = [] } = useQuery({
     queryKey: ['customers'],
     queryFn: async () => {
+      // Full rows: the Bill To panel shows the whole billing address
       const { data, error } = await supabase
         .from('customers')
-        .select('id, customer_name, phone, billing_city, billing_state')
+        .select('*')
         .order('customer_name')
       if (error) throw error
       return data
@@ -83,6 +88,7 @@ export default function NewNoteKeepingPage() {
   useEffect(() => {
     if (!isEditMode || !existing || editPrepopulated) return
     setSelectedCustomerId(existing.customer_id)
+    setShipToLocationId(existing.ship_to_location_id || null)
     setInvoiceDate(existing.invoice_date)
     setDueDate(existing.due_date || '')
     setBalance(initBalance(existing))
@@ -101,9 +107,24 @@ export default function NewNoteKeepingPage() {
     setEditPrepopulated(true)
   }, [isEditMode, existing, editPrepopulated])
 
+  // Sorted here: the shared customers cache may arrive in any order
   const customerOptions = useMemo(() => customers.map(c => ({
     value: c.id, label: `${c.customer_name} - ${c.billing_city || ''}`
-  })), [customers])
+  })).sort((a, b) => a.label.localeCompare(b.label)), [customers])
+
+  const selectedCustomer = useMemo(
+    () => customers.find(c => c.id === selectedCustomerId),
+    [customers, selectedCustomerId]
+  )
+  const { locations: customerLocations, defaultLocationId } = useCustomerLocations(selectedCustomerId)
+  // Ship To actually used: the user's pick, else the customer's Main Address
+  const shipToId = selectedCustomerId ? (shipToLocationId || defaultLocationId) : null
+
+  // A new customer means a new set of locations: back to their Main Address
+  const selectCustomer = (customerId) => {
+    setSelectedCustomerId(customerId)
+    setShipToLocationId(null)
+  }
 
   const skuOptions = useMemo(() => skus.map(s => ({
     value: s.id, label: s.sku_name
@@ -183,6 +204,7 @@ export default function NewNoteKeepingPage() {
           invoice_date: invoiceDate,
           due_date: dueDate || null,
           customer_id: selectedCustomerId,
+          ...shipToDbField(shipToId),
           status: 'ACTIVE',
           total_amount: summary.total,
           ...balanceDbFields(balance, summary.total, null),
@@ -246,6 +268,7 @@ export default function NewNoteKeepingPage() {
           invoice_date: invoiceDate,
           due_date: dueDate || null,
           customer_id: selectedCustomerId,
+          ...shipToDbField(shipToId, existing),
           total_amount: summary.total,
           ...balanceDbFields(balance, summary.total, existing)
         })
@@ -321,7 +344,7 @@ export default function NewNoteKeepingPage() {
                 label="Customer (optional)"
                 options={customerOptions}
                 value={customerOptions.find(o => o.value === selectedCustomerId) || null}
-                onChange={(s) => setSelectedCustomerId(s?.value || null)}
+                onChange={(s) => selectCustomer(s?.value || null)}
                 placeholder="Search customer..."
                 isClearable
               />
@@ -330,6 +353,12 @@ export default function NewNoteKeepingPage() {
                 <Input label="Due Date (optional)" type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
               </div>
             </div>
+            <BillShipToSection
+              customer={selectedCustomer}
+              locations={customerLocations}
+              shipToLocationId={shipToId}
+              onShipToChange={setShipToLocationId}
+            />
           </CardContent>
         </Card>
 

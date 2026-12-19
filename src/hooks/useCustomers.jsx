@@ -87,6 +87,8 @@ export function useCustomers() {
     error,
     createCustomer: createCustomerMutation.mutate,
     updateCustomer: updateCustomerMutation.mutate,
+    createCustomerAsync: createCustomerMutation.mutateAsync,
+    updateCustomerAsync: updateCustomerMutation.mutateAsync,
     toggleCustomerStatus: toggleCustomerStatusMutation.mutate,
     isCreating: createCustomerMutation.isPending,
     isUpdating: updateCustomerMutation.isPending

@@ -10,6 +10,9 @@ import { logInvoiceActivity, buildEditDiff } from '../../services/invoiceActivit
 import { parseMasterSeries, parseSeriesNumber } from '../../utils/invoiceNumber'
 import PageHeader from '../../components/shared/PageHeader'
 import BalanceSection from '../../components/shared/BalanceSection'
+import BillShipToSection from '../../components/shared/BillShipToSection'
+import { useCustomerLocations } from '../../hooks/useCustomerLocations'
+import { shipToDbField } from '../../services/customerLocationService'
 import { initBalance, balanceDbFields } from '../../utils/balance'
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card'
 import Button from '../../components/ui/Button'
@@ -152,6 +155,7 @@ export default function NewInvoicePage() {
 
   // Form state
   const [selectedCustomerId, setSelectedCustomerId] = useState(null)
+  const [shipToLocationId, setShipToLocationId] = useState(null) // null = customer's own address
   const [invoiceDate, setInvoiceDate] = useState(todayISO())
   const [dueDate, setDueDate] = useState('')
 
@@ -189,13 +193,13 @@ export default function NewInvoicePage() {
   const aiFileInputRef = useRef(null)
   const preAiSnapshotRef = useRef(null)
 
-  // Fetch customers
+  // Fetch customers (full rows: the Bill To panel shows the whole billing address)
   const { data: customers = [] } = useQuery({
     queryKey: ['customers'],
     queryFn: async () => {
       const { data, error } = await supabase
         .from('customers')
-        .select('id, customer_name, phone, billing_city, billing_state, gstin')
+        .select('*')
         .order('customer_name')
       if (error) throw error
       return data
@@ -288,6 +292,7 @@ export default function NewInvoicePage() {
     if (!isEditMode || !existingInvoice || editPrepopulated) return
 
     setSelectedCustomerId(existingInvoice.customer_id)
+    setShipToLocationId(existingInvoice.ship_to_location_id || null)
     setInvoiceDate(existingInvoice.invoice_date)
     setDueDate(existingInvoice.due_date || '')
     setBalance(initBalance(existingInvoice))
@@ -331,12 +336,24 @@ export default function NewInvoicePage() {
     [customers, selectedCustomerId]
   )
 
-  // Customer options
+  const { locations: customerLocations, defaultLocationId } = useCustomerLocations(selectedCustomerId)
+  // Ship To actually used: the user's pick, else the customer's Main Address
+  const shipToId = shipToLocationId || defaultLocationId
+
+  // A new customer means a new set of locations: back to their Main Address
+  const selectCustomer = (customerId) => {
+    setSelectedCustomerId(customerId)
+    setShipToLocationId(null)
+  }
+
+  // Customer options (sorted here: the shared customers cache may arrive in any order)
   const customerOptions = useMemo(() =>
-    customers.map(c => ({
-      value: c.id,
-      label: `${c.customer_name} - ${c.billing_city || ''}`
-    })),
+    customers
+      .map(c => ({
+        value: c.id,
+        label: `${c.customer_name} - ${c.billing_city || ''}`
+      }))
+      .sort((a, b) => a.label.localeCompare(b.label)),
     [customers]
   )
 
@@ -551,7 +568,7 @@ export default function NewInvoicePage() {
       const result = await extractCustomerInvoice(base64, file.type, skus, customers)
 
       preAiSnapshotRef.current = {
-        selectedCustomerId, invoiceDate, dueDate, gstType, gstMode, uniformGstRate, lineItems, pendingMatches
+        selectedCustomerId, shipToLocationId, invoiceDate, dueDate, gstType, gstMode, uniformGstRate, lineItems, pendingMatches
       }
 
       const warnings = []
@@ -566,9 +583,9 @@ export default function NewInvoicePage() {
         customer = customers.find(c => c.id === ext.matched_customer_id) || null
       }
       if (customer) {
-        setSelectedCustomerId(customer.id)
+        if (customer.id !== selectedCustomerId) selectCustomer(customer.id)
       } else {
-        setSelectedCustomerId(null)
+        selectCustomer(null)
         warnings.push(`Customer "${ext.name || 'unknown'}"${ext.gstin ? ` (GSTIN ${ext.gstin})` : ''} not found — select or add them.`)
       }
 
@@ -653,6 +670,7 @@ export default function NewInvoicePage() {
     const s = preAiSnapshotRef.current
     if (s) {
       setSelectedCustomerId(s.selectedCustomerId)
+      setShipToLocationId(s.shipToLocationId)
       setInvoiceDate(s.invoiceDate)
       setDueDate(s.dueDate)
       setGstType(s.gstType)
@@ -866,6 +884,7 @@ export default function NewInvoicePage() {
         .update({
           invoice_date: invoiceDate,
           customer_id: selectedCustomerId,
+          ...shipToDbField(shipToId, existingInvoice),
           subtotal: summary.subTotal,
           cgst_amount: summary.totalCgst,
           sgst_amount: summary.totalSgst,
@@ -1007,6 +1026,7 @@ export default function NewInvoicePage() {
           invoice_number: invoiceNumber,
           invoice_date: invoiceDate,
           customer_id: selectedCustomerId,
+          ...shipToDbField(shipToId),
           status: 'ACTIVE',
           subtotal: summary.subTotal,
           cgst_amount: summary.totalCgst,
@@ -1246,7 +1266,7 @@ export default function NewInvoicePage() {
                 required
                 options={customerOptions}
                 value={customerOptions.find(o => o.value === selectedCustomerId) || null}
-                onChange={(selected) => setSelectedCustomerId(selected?.value || null)}
+                onChange={(selected) => selectCustomer(selected?.value || null)}
                 placeholder="Search customer..."
               />
               <div className="grid grid-cols-2 gap-4">
@@ -1266,24 +1286,12 @@ export default function NewInvoicePage() {
               </div>
             </div>
 
-            {selectedCustomer && (
-              <div className="mt-4 p-4 bg-gray-50 rounded-lg">
-                <div className="grid grid-cols-2 md:grid-cols-3 gap-3 text-sm">
-                  <div>
-                    <span className="text-gray-500">Name:</span>
-                    <p className="font-medium">{selectedCustomer.customer_name}</p>
-                  </div>
-                  <div>
-                    <span className="text-gray-500">Location:</span>
-                    <p className="font-medium">{selectedCustomer.billing_city}, {selectedCustomer.billing_state}</p>
-                  </div>
-                  <div>
-                    <span className="text-gray-500">GSTIN:</span>
-                    <p className="font-medium">{selectedCustomer.gstin || 'N/A'}</p>
-                  </div>
-                </div>
-              </div>
-            )}
+            <BillShipToSection
+              customer={selectedCustomer}
+              locations={customerLocations}
+              shipToLocationId={shipToId}
+              onShipToChange={setShipToLocationId}
+            />
           </CardContent>
         </Card>
 

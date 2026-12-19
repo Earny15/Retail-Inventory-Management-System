@@ -2,9 +2,15 @@ import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import toast from 'react-hot-toast'
 import { useCustomers } from '../../hooks/useCustomers'
+import { useCustomerLocations } from '../../hooks/useCustomerLocations'
+import { fetchLocationCounts, saveCustomerLocations } from '../../services/customerLocationService'
 import { useAuth } from '../../hooks/useAuth'
 import PermissionGate from '../../components/shared/PermissionGate'
+import CustomerLocationsEditor from '../../components/shared/CustomerLocationsEditor'
+import { shipToParty } from '../../utils/customerAddress'
 import { INDIAN_STATES } from '../../utils/indianStates'
 import PageHeader from '../../components/shared/PageHeader'
 import { Card, CardContent } from '../../components/ui/Card'
@@ -43,7 +49,19 @@ const customerSchema = z.object({
   credit_days: z.coerce.number().min(0).optional().or(z.literal(''))
 })
 
-function CustomerForm({ customer = null, onClose, onSubmit, isLoading }) {
+function CustomerForm({ customer = null, initialLocations = [], locationsAvailable = true, onClose, onSubmit, isLoading }) {
+  // Only the extra sites are editable; the Main Address is maintained by the database
+  const [locations, setLocations] = useState(() => initialLocations.filter(l => !l.is_default).map(l => ({ ...l })))
+  const [editingLocation, setEditingLocation] = useState(null)
+
+  const submitWithLocations = (data) => {
+    if (editingLocation) {
+      toast.error('Save or cancel the location you are editing first')
+      return
+    }
+    onSubmit(data, locations)
+  }
+
   const { register, handleSubmit, setValue, watch, formState: { errors } } = useForm({
     resolver: zodResolver(customerSchema),
     defaultValues: {
@@ -66,7 +84,7 @@ function CustomerForm({ customer = null, onClose, onSubmit, isLoading }) {
   })
 
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="space-y-4 max-h-[70vh] overflow-y-auto px-1">
+    <form onSubmit={handleSubmit(submitWithLocations)} className="space-y-4 max-h-[70vh] overflow-y-auto px-1">
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <Input label="Customer Name" required {...register('customer_name')} error={errors.customer_name?.message} />
         <Input label="Contact Person" {...register('contact_person')} />
@@ -111,6 +129,22 @@ function CustomerForm({ customer = null, onClose, onSubmit, isLoading }) {
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <Input label="Credit Days" type="number" {...register('credit_days')} />
       </div>
+
+      <div className="border-t pt-2">
+        <CustomerLocationsEditor
+          locations={locations}
+          onLocationsChange={setLocations}
+          editing={editingLocation}
+          onEditingChange={setEditingLocation}
+          available={locationsAvailable}
+          mainAddress={(() => {
+            // What the Main Address will hold once saved: shipping address if given, else billing
+            const main = shipToParty(watch(), null)
+            return [main.address, main.cityState].filter(Boolean).join(', ')
+          })()}
+        />
+      </div>
+
       <div className="flex flex-col sm:flex-row justify-end gap-3 pt-4 border-t">
         <Button variant="outline" type="button" onClick={onClose} className="w-full sm:w-auto">Cancel</Button>
         <Button type="submit" loading={isLoading} className="w-full sm:w-auto">{customer ? 'Update' : 'Create'} Customer</Button>
@@ -120,11 +154,26 @@ function CustomerForm({ customer = null, onClose, onSubmit, isLoading }) {
 }
 
 export default function CustomerMasterPage() {
-  const { hasPermission } = useAuth()
-  const { customers, isLoading, createCustomer, updateCustomer, toggleCustomerStatus, isCreating, isUpdating } = useCustomers()
+  const { hasPermission, user } = useAuth()
+  const queryClient = useQueryClient()
+  const { customers, isLoading, createCustomerAsync, updateCustomerAsync, toggleCustomerStatus, isCreating, isUpdating } = useCustomers()
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [editingCustomer, setEditingCustomer] = useState(null)
   const [searchTerm, setSearchTerm] = useState('')
+  const [isSavingLocations, setIsSavingLocations] = useState(false)
+
+  // Ship-to locations of the customer being edited (loaded before the form opens)
+  const {
+    locations: editingLocations,
+    available: locationsAvailable,
+    isLoading: locationsLoading
+  } = useCustomerLocations(isModalOpen ? editingCustomer?.id : null)
+
+  // Active location count per customer, for the list
+  const { data: locationCounts = {} } = useQuery({
+    queryKey: ['customer-locations-summary'],
+    queryFn: fetchLocationCounts
+  })
 
   const filtered = customers.filter(c => {
     if (!searchTerm) return true
@@ -132,15 +181,36 @@ export default function CustomerMasterPage() {
     return c.customer_name.toLowerCase().includes(s) || c.customer_code?.toLowerCase().includes(s) || c.phone?.includes(s) || c.billing_city?.toLowerCase().includes(s)
   })
 
-  const handleSubmit = (data) => {
+  const handleSubmit = async (data, locationDrafts = []) => {
     const cleaned = { ...data }
     if (cleaned.credit_limit === '') delete cleaned.credit_limit
     if (cleaned.credit_days === '') delete cleaned.credit_days
-    if (editingCustomer) {
-      updateCustomer({ id: editingCustomer.id, ...cleaned })
-    } else {
-      createCustomer(cleaned)
+
+    let saved
+    try {
+      saved = editingCustomer
+        ? await updateCustomerAsync({ id: editingCustomer.id, ...cleaned })
+        : await createCustomerAsync(cleaned)
+    } catch {
+      return // the hook already showed the error; keep the form open
     }
+
+    if (locationDrafts.some(l => l._dirty)) {
+      setIsSavingLocations(true)
+      try {
+        await saveCustomerLocations(saved.id, locationDrafts, user?.id)
+      } catch (err) {
+        console.error('Saving customer locations failed:', err)
+        toast.error(`Customer saved, but locations failed: ${err.message}. Open the customer again to re-add them.`)
+      } finally {
+        setIsSavingLocations(false)
+      }
+    }
+    // Always refresh: the database also creates/updates the Main Address when a
+    // customer is saved. Reset (not just invalidate) so reopening this customer
+    // shows a spinner and fresh locations instead of the cached pre-save list.
+    queryClient.resetQueries({ queryKey: ['customer-locations'] })
+    queryClient.invalidateQueries({ queryKey: ['customer-locations-summary'] })
     setIsModalOpen(false)
   }
 
@@ -185,7 +255,14 @@ export default function CustomerMasterPage() {
                     {filtered.map(c => (
                       <TableRow key={c.id}>
                         <TableCell className="font-medium">{c.customer_code}</TableCell>
-                        <TableCell>{c.customer_name}</TableCell>
+                        <TableCell>
+                          {c.customer_name}
+                          {locationCounts[c.id] > 0 && (
+                            <span className="ml-2 text-xs text-gray-500 whitespace-nowrap">
+                              · {locationCounts[c.id]} location{locationCounts[c.id] === 1 ? '' : 's'}
+                            </span>
+                          )}
+                        </TableCell>
                         <TableCell>{c.phone}</TableCell>
                         <TableCell>{c.billing_city}{c.billing_state ? `, ${c.billing_state}` : ''}</TableCell>
                         <TableCell className="text-sm">{c.gstin || '-'}</TableCell>
@@ -231,6 +308,9 @@ export default function CustomerMasterPage() {
                     <div className="flex flex-wrap gap-2 text-sm">
                       <Badge variant="info">{c.customer_type}</Badge>
                       {c.gstin && <span className="text-gray-500">GSTIN: {c.gstin}</span>}
+                      {locationCounts[c.id] > 0 && (
+                        <span className="text-gray-500">{locationCounts[c.id]} location{locationCounts[c.id] === 1 ? '' : 's'}</span>
+                      )}
                     </div>
                     <div className="flex gap-2 pt-2 border-t border-gray-100">
                       <PermissionGate module="customer_master" action="edit">
@@ -255,7 +335,18 @@ export default function CustomerMasterPage() {
       </Card>
 
       <Modal isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} title={editingCustomer ? 'Edit Customer' : 'New Customer'} size="lg">
-        <CustomerForm customer={editingCustomer} onClose={() => setIsModalOpen(false)} onSubmit={handleSubmit} isLoading={isCreating || isUpdating} />
+        {locationsLoading ? (
+          <div className="flex items-center justify-center py-12"><Spinner size="lg" /></div>
+        ) : (
+          <CustomerForm
+            customer={editingCustomer}
+            initialLocations={editingLocations}
+            locationsAvailable={locationsAvailable}
+            onClose={() => setIsModalOpen(false)}
+            onSubmit={handleSubmit}
+            isLoading={isCreating || isUpdating || isSavingLocations}
+          />
+        )}
       </Modal>
     </div>
   )

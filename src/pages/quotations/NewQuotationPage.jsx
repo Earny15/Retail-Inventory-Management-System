@@ -1,10 +1,11 @@
-import React, { useState, useMemo } from 'react'
+import React, { useState, useMemo, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { supabase } from '../../services/supabase'
 import { useQuotations } from '../../hooks/useQuotations'
 import { useCustomerLocations } from '../../hooks/useCustomerLocations'
 import BillShipToSection from '../../components/shared/BillShipToSection'
+import { extractQuotationItems, prepareFileForAI } from '../../services/anthropic'
 import { currencyToWords } from '../../utils/numberToWords'
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card'
 import Button from '../../components/ui/Button'
@@ -12,7 +13,7 @@ import Input from '../../components/ui/Input'
 import Select from '../../components/ui/Select'
 import { Spinner } from '../../components/ui/Spinner'
 import { Table, TableHead, TableBody, TableRow, TableHeader, TableCell } from '../../components/ui/Table'
-import { Plus, Trash2, CheckCircle } from 'lucide-react'
+import { Plus, Trash2, CheckCircle, Sparkles, Loader2, Undo2 } from 'lucide-react'
 import toast from 'react-hot-toast'
 
 const formatCurrency = (amount) => {
@@ -24,6 +25,40 @@ const formatCurrency = (amount) => {
 }
 
 const todayISO = () => new Date().toISOString().split('T')[0]
+
+// Items whose best match is at least this confident are picked automatically
+const AUTO_MATCH_THRESHOLD = 85
+
+// A row needs a rate when it has an item (or AI text) but no positive price
+const needsRate = (item) => Boolean(item.sku_id || item.aiText) && !(Number(item.sellingPrice) > 0)
+
+// Under an AI-filled row: what the AI read, and, until an item is chosen,
+// its best guesses as one-tap buttons.
+function AiRowNote({ item, onPick }) {
+  if (!item.aiText) return null
+  return (
+    <div className="mt-1 text-xs text-gray-500">
+      <span>Read as “{item.aiText}”</span>
+      {!item.sku_id && (item.aiCandidates?.length > 0 ? (
+        <div className="mt-1 flex flex-wrap gap-1">
+          <span className="text-amber-700 py-0.5">Pick:</span>
+          {item.aiCandidates.map(c => (
+            <button
+              key={c.sku.id}
+              type="button"
+              onClick={() => onPick(c.sku.id)}
+              className="px-2 py-0.5 rounded-full border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
+            >
+              {c.sku.sku_name}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <span className="text-amber-700"> · no match found, choose the item above</span>
+      ))}
+    </div>
+  )
+}
 
 export default function NewQuotationPage() {
   const navigate = useNavigate()
@@ -37,6 +72,13 @@ export default function NewQuotationPage() {
   const [lineItems, setLineItems] = useState([
     { id: Date.now(), sku_id: null, qty: '', unit: '', sellingPrice: 0 }
   ])
+
+  // Fill with AI: summary of the last fill (drives the review banner) and a
+  // snapshot of the form before it, so the user can undo.
+  const [isAiFilling, setIsAiFilling] = useState(false)
+  const [aiFill, setAiFill] = useState(null)
+  const aiFileInputRef = useRef(null)
+  const preAiSnapshotRef = useRef(null)
 
   // Fetch customers (full rows: the Bill To panel shows the whole billing address)
   const { data: customers = [] } = useQuery({
@@ -137,11 +179,94 @@ export default function NewQuotationPage() {
           ...updated[index],
           sku_id: skuId,
           unit: sku.unit_of_measure || '',
-          sellingPrice: sku.selling_price || 0
+          // AI-filled rows keep the rate from the file, or stay blank for the user
+          sellingPrice: updated[index].fromAi ? updated[index].sellingPrice : (sku.selling_price || 0)
         }
         return updated
       })
     }
+  }
+
+  // Fill with AI: read a customer's enquiry (photo or PDF) and fill the items.
+  // Lines that give only an item and a quantity are kept, with the rate left
+  // blank for the user to enter.
+  const handleAiFileSelected = async (e) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    if (skus.length === 0) {
+      toast.error('The item list is still loading — try again in a second.')
+      return
+    }
+
+    setIsAiFilling(true)
+    try {
+      const { base64, mimeType } = await prepareFileForAI(file)
+      const result = await extractQuotationItems(base64, mimeType, skus, customers)
+      const lines = result.items || []
+      if (lines.length === 0) {
+        toast.error(`No items found in ${file.name}`)
+        return
+      }
+
+      preAiSnapshotRef.current = { selectedCustomerId, shipToLocationId, lineItems }
+      const warnings = []
+
+      // Customer: an exact GSTIN match wins; otherwise trust the AI only when
+      // confident. Enquiry lists often name nobody: then keep the current pick.
+      const ext = result.customer || {}
+      const normGstin = (g) => (g || '').replace(/\s/g, '').toUpperCase()
+      let customer = ext.gstin ? customers.find(c => c.gstin && normGstin(c.gstin) === normGstin(ext.gstin)) : null
+      if (!customer && ext.match_confidence >= 80) {
+        customer = customers.find(c => c.id === ext.matched_customer_id) || null
+      }
+      if (customer) {
+        if (customer.id !== selectedCustomerId) selectCustomer(customer.id)
+      } else if (ext.name || ext.gstin) {
+        warnings.push(`Customer "${ext.name || ext.gstin}" not found — select or add them.`)
+      }
+
+      const now = Date.now()
+      const filled = lines.map((line, idx) => {
+        const candidates = (line.candidates || [])
+          .map(c => ({ ...c, sku: skus.find(s => s.id === c.sku_id) }))
+          .filter(c => c.sku)
+          .sort((a, b) => b.confidence - a.confidence)
+          .slice(0, 3)
+        const top = candidates[0]
+        const sku = top && top.confidence >= AUTO_MATCH_THRESHOLD ? top.sku : null
+        const rate = Number(line.rate) > 0 ? Number(line.rate) : null
+        return {
+          id: now + idx,
+          sku_id: sku?.id || null,
+          qty: Number(line.quantity) > 0 ? Number(line.quantity) : 1,
+          unit: sku?.unit_of_measure || line.unit || '',
+          sellingPrice: rate ?? '',
+          fromAi: true,
+          aiText: line.description,
+          aiCandidates: sku ? [] : candidates
+        }
+      })
+      setLineItems(filled)
+      setAiFill({ fileName: file.name, warnings })
+      toast.success(`Filled ${filled.length} item${filled.length > 1 ? 's' : ''} from ${file.name} — review before generating`)
+    } catch (err) {
+      console.error('AI fill failed:', err)
+      toast.error(`AI fill failed: ${err.message}`)
+    } finally {
+      setIsAiFilling(false)
+    }
+  }
+
+  const undoAiFill = () => {
+    const s = preAiSnapshotRef.current
+    if (s) {
+      setSelectedCustomerId(s.selectedCustomerId)
+      setShipToLocationId(s.shipToLocationId)
+      setLineItems(s.lineItems)
+    }
+    preAiSnapshotRef.current = null
+    setAiFill(null)
   }
 
   const summary = useMemo(() => {
@@ -155,6 +280,17 @@ export default function NewQuotationPage() {
   const handleSubmit = async () => {
     if (!selectedCustomerId) { toast.error('Please select a customer'); return }
     if (!quotationDate) { toast.error('Please select a date'); return }
+
+    const unpicked = lineItems.filter(item => !item.sku_id && item.aiText)
+    if (unpicked.length) {
+      toast.error(`Choose the item for ${unpicked.length} row${unpicked.length > 1 ? 's' : ''} the AI couldn't match, or remove ${unpicked.length > 1 ? 'them' : 'it'}`)
+      return
+    }
+    const noRate = lineItems.filter(item => item.sku_id && Number(item.qty) > 0 && !(Number(item.sellingPrice) > 0))
+    if (noRate.length) {
+      toast.error(`Enter the rate for ${noRate.length} item${noRate.length > 1 ? 's' : ''} (highlighted)`)
+      return
+    }
 
     const validItems = lineItems.filter(item => item.sku_id && item.qty > 0 && item.sellingPrice > 0)
     if (validItems.length === 0) {
@@ -188,10 +324,68 @@ export default function NewQuotationPage() {
           <h1 className="text-xl sm:text-2xl font-bold text-gray-900">Create Sales Quotation</h1>
           <p className="text-xs sm:text-sm text-gray-500 mt-0.5 hidden sm:block">Generate a sales quote for your customer</p>
         </div>
-        <Button variant="outline" size="sm" onClick={() => navigate('/quotations')}>
-          Back
-        </Button>
+        <div className="flex items-center gap-2 flex-shrink-0">
+          <input
+            ref={aiFileInputRef}
+            type="file"
+            accept="application/pdf,image/*"
+            className="hidden"
+            onChange={handleAiFileSelected}
+          />
+          <Button
+            size="sm"
+            onClick={() => aiFileInputRef.current?.click()}
+            disabled={isAiFilling}
+            className="whitespace-nowrap"
+            title="Upload the customer's enquiry (photo or PDF) to fill the items"
+          >
+            {isAiFilling
+              ? <><Loader2 className="h-4 w-4 mr-1.5 animate-spin" />Reading list…</>
+              : <><Sparkles className="h-4 w-4 mr-1.5" />Fill with AI</>}
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => navigate('/quotations')}>
+            Back
+          </Button>
+        </div>
       </div>
+
+      {aiFill && (() => {
+        const toPick = lineItems.filter(item => !item.sku_id && item.aiText).length
+        const toPrice = lineItems.filter(needsRate).length
+        const issues = [...aiFill.warnings]
+        if (toPick) issues.push(`${toPick} item${toPick > 1 ? 's' : ''} need the matching item chosen — tap a suggestion under the row, or choose from the list.`)
+        if (toPrice) issues.push(`${toPrice} item${toPrice > 1 ? 's have' : ' has'} no rate — enter the Per Unit Cost (highlighted).`)
+        return (
+          <div className={`mb-4 rounded-xl border p-4 ${issues.length ? 'border-amber-300 bg-amber-50' : 'border-green-300 bg-green-50'}`}>
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2 min-w-0">
+                <Sparkles className={`h-5 w-5 mt-0.5 flex-shrink-0 ${issues.length ? 'text-amber-600' : 'text-green-600'}`} />
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-gray-900">
+                    Filled from <span className="break-all">{aiFill.fileName}</span>
+                  </p>
+                  <p className="text-xs text-gray-600 mt-0.5">
+                    Review everything below — you can edit any field. Click Generate Quotation when it looks right.
+                  </p>
+                  {issues.length > 0 ? (
+                    <ul className="mt-2 space-y-1 text-sm text-amber-900 list-disc pl-4">
+                      {issues.map((w, i) => <li key={i}>{w}</li>)}
+                    </ul>
+                  ) : (
+                    <p className="mt-2 text-sm text-green-800 flex items-center gap-1">
+                      <CheckCircle className="h-4 w-4" />
+                      All items matched and priced.
+                    </p>
+                  )}
+                </div>
+              </div>
+              <Button variant="outline" size="sm" onClick={undoAiFill} title="Restore the form to how it was before">
+                <Undo2 className="h-4 w-4 mr-1" />Undo
+              </Button>
+            </div>
+          </div>
+        )
+      })()}
 
       <div className="space-y-6">
         {/* Customer Details */}
@@ -270,6 +464,7 @@ export default function NewQuotationPage() {
                             onChange={(selected) => handleSkuSelect(index, selected?.value)}
                             placeholder="Select item..."
                           />
+                          <AiRowNote item={item} onPick={(skuId) => handleSkuSelect(index, skuId)} />
                         </TableCell>
                         <TableCell className="min-w-[90px]">
                           <input
@@ -290,8 +485,9 @@ export default function NewQuotationPage() {
                             min="0"
                             step="0.01"
                             value={item.sellingPrice}
-                            onChange={(e) => updateLineItem(index, 'sellingPrice', parseFloat(e.target.value) || 0)}
-                            className="w-24 px-2 py-1 border border-gray-300 rounded text-sm focus:ring-2 focus:ring-primary-400 focus:border-primary-400"
+                            onChange={(e) => updateLineItem(index, 'sellingPrice', e.target.value === '' ? '' : (parseFloat(e.target.value) || 0))}
+                            placeholder={needsRate(item) ? 'Enter rate' : undefined}
+                            className={`w-24 px-2 py-1 border rounded text-sm focus:ring-2 focus:ring-primary-400 focus:border-primary-400 ${needsRate(item) ? 'border-amber-400 bg-amber-50' : 'border-gray-300'}`}
                           />
                         </TableCell>
                         <TableCell className="text-sm font-semibold">{formatCurrency(total)}</TableCell>
@@ -340,6 +536,7 @@ export default function NewQuotationPage() {
                       onChange={(selected) => handleSkuSelect(index, selected?.value)}
                       placeholder="Select item..."
                     />
+                    <AiRowNote item={item} onPick={(skuId) => handleSkuSelect(index, skuId)} />
 
                     {item.unit && (
                       <div className="text-sm text-gray-500">Unit: {item.unit}</div>
@@ -364,8 +561,9 @@ export default function NewQuotationPage() {
                           min="0"
                           step="0.01"
                           value={item.sellingPrice}
-                          onChange={(e) => updateLineItem(index, 'sellingPrice', parseFloat(e.target.value) || 0)}
-                          className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-primary-400 focus:border-primary-400"
+                          onChange={(e) => updateLineItem(index, 'sellingPrice', e.target.value === '' ? '' : (parseFloat(e.target.value) || 0))}
+                          placeholder={needsRate(item) ? 'Enter rate' : undefined}
+                          className={`w-full px-3 py-2 border rounded-lg text-sm focus:ring-2 focus:ring-primary-400 focus:border-primary-400 ${needsRate(item) ? 'border-amber-400 bg-amber-50' : 'border-gray-300'}`}
                         />
                       </div>
                     </div>

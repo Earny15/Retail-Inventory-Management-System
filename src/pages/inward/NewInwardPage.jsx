@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { supabase } from '../../services/supabase'
 import { useAuth } from '../../hooks/useAuth'
-import { extractVendorInvoice, fileToBase64 } from '../../services/anthropic'
+import { extractVendorInvoice, prepareFileForAI } from '../../services/anthropic'
 import { confirmInward } from '../../services/inwardService'
 import PageHeader from '../../components/shared/PageHeader'
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card'
@@ -228,8 +228,8 @@ export default function NewInwardPage() {
     setProcessingMessages([])
 
     try {
-      setProcessingMessages(prev => [...prev, 'Converting file to base64...'])
-      const base64 = await fileToBase64(uploadedFile)
+      setProcessingMessages(prev => [...prev, 'Preparing the file...'])
+      const { base64, mimeType } = await prepareFileForAI(uploadedFile)
 
       // Fetch vendor aliases
       setProcessingMessages(prev => [...prev, 'Loading vendor SKU aliases...'])
@@ -250,7 +250,7 @@ export default function NewInwardPage() {
       setProcessingMessages(prev => [...prev, 'Sending to Claude AI for analysis...'])
       const aiResult = await extractVendorInvoice(
         base64,
-        uploadedFile.type,
+        mimeType,
         skuList,
         vendorAliases
       )

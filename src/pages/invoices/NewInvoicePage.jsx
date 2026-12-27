@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '../../services/supabase'
 import { useAuth } from '../../hooks/useAuth'
 import { currencyToWords } from '../../utils/numberToWords'
-import { extractInvoiceItemsFromVoice, extractCustomerInvoice, fileToBase64 } from '../../services/anthropic'
+import { extractInvoiceItemsFromVoice, extractCustomerInvoice, prepareFileForAI } from '../../services/anthropic'
 import { uploadInvoicePDFToStorage } from '../../services/invoicePdfService'
 import { logInvoiceActivity, buildEditDiff } from '../../services/invoiceActivityService'
 import { parseMasterSeries, parseSeriesNumber } from '../../utils/invoiceNumber'
@@ -564,8 +564,8 @@ export default function NewInvoicePage() {
 
     setIsAiFilling(true)
     try {
-      const base64 = await fileToBase64(file)
-      const result = await extractCustomerInvoice(base64, file.type, skus, customers)
+      const { base64, mimeType } = await prepareFileForAI(file)
+      const result = await extractCustomerInvoice(base64, mimeType, skus, customers)
 
       preAiSnapshotRef.current = {
         selectedCustomerId, shipToLocationId, invoiceDate, dueDate, gstType, gstMode, uniformGstRate, lineItems, pendingMatches

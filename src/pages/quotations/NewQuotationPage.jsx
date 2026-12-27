@@ -5,7 +5,7 @@ import { supabase } from '../../services/supabase'
 import { useQuotations } from '../../hooks/useQuotations'
 import { useCustomerLocations } from '../../hooks/useCustomerLocations'
 import BillShipToSection from '../../components/shared/BillShipToSection'
-import { extractQuotationItems, prepareFileForAI } from '../../services/anthropic'
+import { extractQuotationItems, prepareFilesForAI, MAX_AI_FILES } from '../../services/anthropic'
 import { currencyToWords } from '../../utils/numberToWords'
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card'
 import Button from '../../components/ui/Button'
@@ -73,9 +73,10 @@ export default function NewQuotationPage() {
     { id: Date.now(), sku_id: null, qty: '', unit: '', sellingPrice: 0 }
   ])
 
-  // Fill with AI: summary of the last fill (drives the review banner) and a
-  // snapshot of the form before it, so the user can undo.
-  const [isAiFilling, setIsAiFilling] = useState(false)
+  // Fill with AI: how many files are being read (0 = idle), a summary of the
+  // last fill (drives the review banner) and a snapshot of the form before it,
+  // so the user can undo.
+  const [aiReadingCount, setAiReadingCount] = useState(0)
   const [aiFill, setAiFill] = useState(null)
   const aiFileInputRef = useRef(null)
   const preAiSnapshotRef = useRef(null)
@@ -187,25 +188,30 @@ export default function NewQuotationPage() {
     }
   }
 
-  // Fill with AI: read a customer's enquiry (photo or PDF) and fill the items.
-  // Lines that give only an item and a quantity are kept, with the rate left
-  // blank for the user to enter.
+  // Fill with AI: read a customer's enquiry (one or more photos or PDFs, read
+  // together as one list) and fill the items. Lines that give only an item and
+  // a quantity are kept, with the rate left blank for the user to enter.
   const handleAiFileSelected = async (e) => {
-    const file = e.target.files?.[0]
+    const files = Array.from(e.target.files || [])
     e.target.value = ''
-    if (!file) return
+    if (files.length === 0) return
+    if (files.length > MAX_AI_FILES) {
+      toast.error(`Pick up to ${MAX_AI_FILES} files at a time`)
+      return
+    }
+    const sourceLabel = files.length === 1 ? files[0].name : `${files.length} files`
     if (skus.length === 0) {
       toast.error('The item list is still loading — try again in a second.')
       return
     }
 
-    setIsAiFilling(true)
+    setAiReadingCount(files.length)
     try {
-      const { base64, mimeType } = await prepareFileForAI(file)
-      const result = await extractQuotationItems(base64, mimeType, skus, customers)
+      const prepared = await prepareFilesForAI(files)
+      const result = await extractQuotationItems(prepared, skus, customers)
       const lines = result.items || []
       if (lines.length === 0) {
-        toast.error(`No items found in ${file.name}`)
+        toast.error(`No items found in ${sourceLabel}`)
         return
       }
 
@@ -248,13 +254,13 @@ export default function NewQuotationPage() {
         }
       })
       setLineItems(filled)
-      setAiFill({ fileName: file.name, warnings })
-      toast.success(`Filled ${filled.length} item${filled.length > 1 ? 's' : ''} from ${file.name} — review before generating`)
+      setAiFill({ fileName: sourceLabel, fileNames: files.map(f => f.name), warnings })
+      toast.success(`Filled ${filled.length} item${filled.length > 1 ? 's' : ''} from ${sourceLabel} — review before generating`)
     } catch (err) {
       console.error('AI fill failed:', err)
       toast.error(`AI fill failed: ${err.message}`)
     } finally {
-      setIsAiFilling(false)
+      setAiReadingCount(0)
     }
   }
 
@@ -329,18 +335,19 @@ export default function NewQuotationPage() {
             ref={aiFileInputRef}
             type="file"
             accept="application/pdf,image/*"
+            multiple
             className="hidden"
             onChange={handleAiFileSelected}
           />
           <Button
             size="sm"
             onClick={() => aiFileInputRef.current?.click()}
-            disabled={isAiFilling}
+            disabled={aiReadingCount > 0}
             className="whitespace-nowrap"
-            title="Upload the customer's enquiry (photo or PDF) to fill the items"
+            title="Upload the customer's enquiry to fill the items: photos, screenshots or PDF (you can pick several)"
           >
-            {isAiFilling
-              ? <><Loader2 className="h-4 w-4 mr-1.5 animate-spin" />Reading list…</>
+            {aiReadingCount > 0
+              ? <><Loader2 className="h-4 w-4 mr-1.5 animate-spin" />{aiReadingCount > 1 ? `Reading ${aiReadingCount} files…` : 'Reading list…'}</>
               : <><Sparkles className="h-4 w-4 mr-1.5" />Fill with AI</>}
           </Button>
           <Button variant="outline" size="sm" onClick={() => navigate('/quotations')}>
@@ -362,7 +369,7 @@ export default function NewQuotationPage() {
                 <Sparkles className={`h-5 w-5 mt-0.5 flex-shrink-0 ${issues.length ? 'text-amber-600' : 'text-green-600'}`} />
                 <div className="min-w-0">
                   <p className="text-sm font-semibold text-gray-900">
-                    Filled from <span className="break-all">{aiFill.fileName}</span>
+                    Filled from <span className="break-all" title={aiFill.fileNames.join(', ')}>{aiFill.fileName}</span>
                   </p>
                   <p className="text-xs text-gray-600 mt-0.5">
                     Review everything below — you can edit any field. Click Generate Quotation when it looks right.

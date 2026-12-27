@@ -265,13 +265,11 @@ const CUSTOMER_INVOICE_SCHEMA = {
  * needed to recreate it: customer (matched to our customer list), dates,
  * GST type, and line items (matched to our SKU catalogue).
  */
-export async function extractCustomerInvoice(fileBase64, mimeType, skuList, customerList) {
-
-  const supportedImageTypes = ['image/jpeg', 'image/png', 'image/gif', 'image/webp']
-  const isPdf = mimeType === 'application/pdf'
-  if (!isPdf && !supportedImageTypes.includes(mimeType)) {
-    throw new Error(`Unsupported file type: ${mimeType}. Please upload a PDF, JPG, PNG or WebP.`)
-  }
+export async function extractCustomerInvoice(files, skuList, customerList) {
+  const content = fileBlocks(files)
+  const multiNote = files.length > 1
+    ? `These ${files.length} files are the pages of one invoice, in order. Read them together as a single invoice. If two photos overlap and show the same line, include that line once.\n\n`
+    : ''
 
   const skuListCompact = skuList.map(s => ({
     id: s.id,
@@ -298,13 +296,10 @@ export async function extractCustomerInvoice(fileBase64, mimeType, skuList, cust
     messages: [{
       role: 'user',
       content: [
-        {
-          type: isPdf ? 'document' : 'image',
-          source: { type: 'base64', media_type: mimeType, data: fileBase64 }
-        },
+        ...content,
         {
           type: 'text',
-          text: `This is a sales (outward) GST invoice from an aluminium hardware business in India. We want to recreate it in our system, so extract the buyer and every line item, and match them to our records.
+          text: `${multiNote}This is a sales (outward) GST invoice from an aluminium hardware business in India. We want to recreate it in our system, so extract the buyer and every line item, and match them to our records.
 
 OUR CUSTOMERS:
 ${JSON.stringify(customerListCompact)}
@@ -397,12 +392,11 @@ const QUOTATION_SCHEMA = {
  * the items for a sales quotation, matched to our SKU catalogue. Lines with
  * only an item and a quantity are kept; rate is null when the file shows none.
  */
-export async function extractQuotationItems(fileBase64, mimeType, skuList, customerList) {
-  const supportedImageTypes = ['image/jpeg', 'image/png', 'image/gif', 'image/webp']
-  const isPdf = mimeType === 'application/pdf'
-  if (!isPdf && !supportedImageTypes.includes(mimeType)) {
-    throw new Error(`Unsupported file type: ${mimeType}. Please upload a PDF, JPG, PNG or WebP.`)
-  }
+export async function extractQuotationItems(files, skuList, customerList) {
+  const content = fileBlocks(files)
+  const multiNote = files.length > 1
+    ? `These ${files.length} files together make up one enquiry (for example several screenshots of one WhatsApp chat, or the pages of one list), in order. Combine the items from all of them into one list. Screenshots often overlap: when a line appears in two files only because the screenshots overlap, include it once; when the customer really writes an item twice, keep both.\n\n`
+    : ''
 
   const skuListCompact = skuList.map(s => ({
     id: s.id,
@@ -428,13 +422,10 @@ export async function extractQuotationItems(fileBase64, mimeType, skuList, custo
     messages: [{
       role: 'user',
       content: [
-        {
-          type: isPdf ? 'document' : 'image',
-          source: { type: 'base64', media_type: mimeType, data: fileBase64 }
-        },
+        ...content,
         {
           type: 'text',
-          text: `An aluminium hardware shop in India wants to send a sales quotation for the items in this file. The file is usually a customer's enquiry: a handwritten or typed list, a WhatsApp screenshot, or a purchase order. It can also be an old quotation or invoice. Extract every item and match it to our records.
+          text: `${multiNote}An aluminium hardware shop in India wants to send a sales quotation for the items in this file. The file is usually a customer's enquiry: a handwritten or typed list, a WhatsApp screenshot, or a purchase order. It can also be an old quotation or invoice. Extract every item and match it to our records.
 
 OUR CUSTOMERS:
 ${JSON.stringify(customerListCompact)}
@@ -484,48 +475,93 @@ export function fileToBase64(file) {
 }
 
 const AI_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp']
-const MAX_IMAGE_EDGE = 2400              // px; plenty for reading handwriting and small print
-const MAX_IMAGE_BYTES = 1.5 * 1024 * 1024 // smaller images are sent as they are
-const MAX_PDF_BYTES = 3 * 1024 * 1024    // the server accepts requests up to 4.5 MB
+export const MAX_AI_FILES = 10
+// The server accepts requests up to 4.5 MB. Base64 makes files a third larger
+// and the item and customer lists need room too, so all files together get 3 MB.
+const AI_FILES_BUDGET = 3 * 1000 * 1000
+const MAX_IMAGE_EDGE = 2400               // px; plenty for reading handwriting and small print
+const MAX_IMAGE_BYTES = 1.5 * 1024 * 1024 // one photo never needs more than this
+const MIN_IMAGE_BYTES = 120 * 1000        // below this, photos of small print get hard to read
+// Sizes and qualities tried in turn until a photo fits its share of the budget
+const JPEG_STEPS = [[2400, 0.85], [2000, 0.8], [1600, 0.75], [1280, 0.7], [1024, 0.65]]
 
-/**
- * Get an uploaded file ready to send to the AI: large photos are scaled down
- * and re-saved as JPEG (phone photos are often 5-10 MB, over the server's
- * request limit), and PDFs are size-checked. Returns { base64, mimeType }.
- */
-export async function prepareFileForAI(file) {
-  if (file.type === 'application/pdf') {
-    if (file.size > MAX_PDF_BYTES) throw new Error('This PDF is too large to read (max 3 MB). Upload a photo or a smaller PDF.')
-    return { base64: await fileToBase64(file), mimeType: file.type }
-  }
-  if (!file.type.startsWith('image/')) {
-    throw new Error(`Unsupported file type: ${file.type || 'unknown'}. Please upload a photo (JPG, PNG, WebP) or a PDF.`)
-  }
+const isPdfFile = (file) => file.type === 'application/pdf'
+const readAsIs = async (file) => ({ base64: await fileToBase64(file), mimeType: file.type })
 
+// Claude content blocks for prepared files ({ base64, mimeType })
+function fileBlocks(files) {
+  if (!files?.length) throw new Error('No file to read.')
+  return files.map(({ base64, mimeType }) => {
+    const source = { type: 'base64', media_type: mimeType, data: base64 }
+    if (mimeType === 'application/pdf') return { type: 'document', source }
+    if (AI_IMAGE_TYPES.includes(mimeType)) return { type: 'image', source }
+    throw new Error(`Unsupported file type: ${mimeType}. Please upload a PDF, JPG, PNG or WebP.`)
+  })
+}
+
+async function prepareImage(file, maxBytes) {
   const bitmap = await createImageBitmap(file).catch(() => null)
   if (!bitmap) {
-    if (AI_IMAGE_TYPES.includes(file.type) && file.size <= MAX_PDF_BYTES) {
-      return { base64: await fileToBase64(file), mimeType: file.type }
+    if (AI_IMAGE_TYPES.includes(file.type) && file.size <= maxBytes) return readAsIs(file)
+    throw new Error(`Could not open "${file.name}". Please use JPG or PNG photos.`)
+  }
+  try {
+    const longEdge = Math.max(bitmap.width, bitmap.height)
+    if (longEdge <= MAX_IMAGE_EDGE && file.size <= maxBytes && AI_IMAGE_TYPES.includes(file.type)) {
+      return readAsIs(file)
     }
-    throw new Error('Could not open this image. Please upload a JPG or PNG photo.')
-  }
-  const scale = Math.min(1, MAX_IMAGE_EDGE / Math.max(bitmap.width, bitmap.height))
-  if (scale === 1 && file.size <= MAX_IMAGE_BYTES && AI_IMAGE_TYPES.includes(file.type)) {
+    const canvas = document.createElement('canvas')
+    const ctx = canvas.getContext('2d')
+    for (const [edge, quality] of JPEG_STEPS) {
+      const scale = Math.min(1, edge / longEdge)
+      canvas.width = Math.round(bitmap.width * scale)
+      canvas.height = Math.round(bitmap.height * scale)
+      ctx.fillStyle = '#ffffff' // transparent PNGs would otherwise turn black
+      ctx.fillRect(0, 0, canvas.width, canvas.height)
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality))
+      if (!blob) throw new Error(`Could not prepare "${file.name}". Please try another photo.`)
+      if (blob.size <= maxBytes) return { base64: await fileToBase64(blob), mimeType: 'image/jpeg' }
+    }
+    throw new Error(`"${file.name}" is too large to send with the others. Pick fewer files.`)
+  } finally {
     bitmap.close()
-    return { base64: await fileToBase64(file), mimeType: file.type }
   }
+}
 
-  const canvas = document.createElement('canvas')
-  canvas.width = Math.round(bitmap.width * scale)
-  canvas.height = Math.round(bitmap.height * scale)
-  const ctx = canvas.getContext('2d')
-  ctx.fillStyle = '#ffffff' // transparent PNGs would otherwise turn black
-  ctx.fillRect(0, 0, canvas.width, canvas.height)
-  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
-  bitmap.close()
-  const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.85))
-  if (!blob) throw new Error('Could not prepare this image. Please try another photo.')
-  return { base64: await fileToBase64(blob), mimeType: 'image/jpeg' }
+/**
+ * Get uploaded files ready to send to the AI in one request: photos are
+ * scaled down and re-saved as JPEG so that, together, they fit the server's
+ * request limit (phone photos are often 5-10 MB each); PDFs are size-checked.
+ * Returns [{ base64, mimeType }] in the order given.
+ */
+export async function prepareFilesForAI(fileList) {
+  const files = Array.from(fileList || [])
+  if (files.length === 0) throw new Error('No file selected.')
+  if (files.length > MAX_AI_FILES) throw new Error(`Pick up to ${MAX_AI_FILES} files at a time.`)
+  const odd = files.find(f => !isPdfFile(f) && !f.type.startsWith('image/'))
+  if (odd) throw new Error(`"${odd.name}" is not a photo or PDF. Please upload JPG, PNG, WebP or PDF files.`)
+
+  const pdfBytes = files.filter(isPdfFile).reduce((sum, f) => sum + f.size, 0)
+  if (pdfBytes > AI_FILES_BUDGET) {
+    throw new Error(files.length > 1
+      ? 'These files are too large to read together (PDFs max 3 MB in all). Pick fewer, or use photos instead.'
+      : 'This PDF is too large to read (max 3 MB). Upload a photo or a smaller PDF.')
+  }
+  const imageCount = files.filter(f => !isPdfFile(f)).length
+  const perImage = imageCount ? Math.min(MAX_IMAGE_BYTES, (AI_FILES_BUDGET - pdfBytes) / imageCount) : 0
+  if (imageCount && perImage < MIN_IMAGE_BYTES) throw new Error('Too much to send at once. Pick fewer files.')
+
+  // One at a time: decoding several phone photos at once can run a phone out of memory
+  const prepared = []
+  for (const file of files) prepared.push(isPdfFile(file) ? await readAsIs(file) : await prepareImage(file, perImage))
+  return prepared
+}
+
+/** One file: see prepareFilesForAI. Returns { base64, mimeType }. */
+export async function prepareFileForAI(file) {
+  const [prepared] = await prepareFilesForAI([file])
+  return prepared
 }
 
 /**

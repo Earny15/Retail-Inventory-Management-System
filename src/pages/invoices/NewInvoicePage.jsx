@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '../../services/supabase'
 import { useAuth } from '../../hooks/useAuth'
 import { currencyToWords } from '../../utils/numberToWords'
-import { extractInvoiceItemsFromVoice, extractCustomerInvoice, prepareFileForAI } from '../../services/anthropic'
+import { extractInvoiceItemsFromVoice, extractCustomerInvoice, prepareFilesForAI, MAX_AI_FILES } from '../../services/anthropic'
 import { uploadInvoicePDFToStorage } from '../../services/invoicePdfService'
 import { logInvoiceActivity, buildEditDiff } from '../../services/invoiceActivityService'
 import { parseMasterSeries, parseSeriesNumber } from '../../utils/invoiceNumber'
@@ -188,7 +188,7 @@ export default function NewInvoicePage() {
 
   // Fill with AI: summary of the last fill (drives the review banner) and a
   // snapshot of the form before it, so the user can undo.
-  const [isAiFilling, setIsAiFilling] = useState(false)
+  const [aiReadingCount, setAiReadingCount] = useState(0) // files being read by Fill with AI; 0 = idle
   const [aiFill, setAiFill] = useState(null)
   const aiFileInputRef = useRef(null)
   const preAiSnapshotRef = useRef(null)
@@ -546,26 +546,33 @@ export default function NewInvoicePage() {
     }
   }
 
-  // Fill with AI: read an uploaded invoice and populate the whole form.
-  // Confident SKU matches become line items; uncertain ones go to the
-  // "confirm which SKU" panel with the invoice's own rate kept.
+  // Fill with AI: read an uploaded invoice (one or more pages: photos or PDFs,
+  // read together as one invoice) and populate the whole form. Confident SKU
+  // matches become line items; uncertain ones go to the "confirm which SKU"
+  // panel with the invoice's own rate kept.
   const handleAiFileSelected = async (e) => {
-    const file = e.target.files?.[0]
+    const files = Array.from(e.target.files || [])
     e.target.value = ''
-    if (!file) return
-    if (file.size > 20 * 1024 * 1024) {
-      toast.error('File is too large (max 20 MB)')
+    if (files.length === 0) return
+    if (files.length > MAX_AI_FILES) {
+      toast.error(`Pick up to ${MAX_AI_FILES} files at a time`)
       return
     }
+    const tooBig = files.find(f => f.size > 20 * 1024 * 1024)
+    if (tooBig) {
+      toast.error(`${tooBig.name} is too large (max 20 MB)`)
+      return
+    }
+    const sourceLabel = files.length === 1 ? files[0].name : `${files.length} files`
     if (skus.length === 0) {
       toast.error('SKU list is still loading — try again in a second.')
       return
     }
 
-    setIsAiFilling(true)
+    setAiReadingCount(files.length)
     try {
-      const { base64, mimeType } = await prepareFileForAI(file)
-      const result = await extractCustomerInvoice(base64, mimeType, skus, customers)
+      const prepared = await prepareFilesForAI(files)
+      const result = await extractCustomerInvoice(prepared, skus, customers)
 
       preAiSnapshotRef.current = {
         selectedCustomerId, shipToLocationId, invoiceDate, dueDate, gstType, gstMode, uniformGstRate, lineItems, pendingMatches
@@ -650,19 +657,20 @@ export default function NewInvoicePage() {
       setExpandedItemId(newItems[0].id)
 
       setAiFill({
-        fileName: file.name,
+        fileName: sourceLabel,
+        fileNames: files.map(f => f.name),
         sourceInvoiceNumber: result.source_invoice_number,
         extractedTotal: result.grand_total,
         filledCount: filled.length,
         pendingCount: pending.length,
         warnings
       })
-      toast.success(`Filled from ${file.name} — review before generating`)
+      toast.success(`Filled from ${sourceLabel} — review before generating`)
     } catch (err) {
       console.error('AI fill failed:', err)
       toast.error(`AI fill failed: ${err.message}`)
     } finally {
-      setIsAiFilling(false)
+      setAiReadingCount(0)
     }
   }
 
@@ -1192,18 +1200,20 @@ export default function NewInvoicePage() {
               <input
                 ref={aiFileInputRef}
                 type="file"
-                accept="application/pdf,image/jpeg,image/png,image/webp"
+                accept="application/pdf,image/*"
+                multiple
                 className="hidden"
                 onChange={handleAiFileSelected}
               />
               <Button
                 size="sm"
                 onClick={() => aiFileInputRef.current?.click()}
-                disabled={isAiFilling}
-                title="Upload an existing invoice (PDF or photo) to fill this form"
+                disabled={aiReadingCount > 0}
+                className="whitespace-nowrap"
+                title="Upload an existing invoice to fill this form: PDF or photos (pick several for a multi-page invoice)"
               >
-                {isAiFilling
-                  ? <><Loader2 className="h-4 w-4 mr-1.5 animate-spin" />Reading invoice…</>
+                {aiReadingCount > 0
+                  ? <><Loader2 className="h-4 w-4 mr-1.5 animate-spin" />{aiReadingCount > 1 ? `Reading ${aiReadingCount} files…` : 'Reading invoice…'}</>
                   : <><Sparkles className="h-4 w-4 mr-1.5" />Fill with AI</>}
               </Button>
             </>
@@ -1227,7 +1237,7 @@ export default function NewInvoicePage() {
                 <Sparkles className={`h-5 w-5 mt-0.5 flex-shrink-0 ${issues.length ? 'text-amber-600' : 'text-green-600'}`} />
                 <div className="min-w-0">
                   <p className="text-sm font-semibold text-gray-900">
-                    Filled from <span className="break-all">{aiFill.fileName}</span>
+                    Filled from <span className="break-all" title={aiFill.fileNames.join(', ')}>{aiFill.fileName}</span>
                     {aiFill.sourceInvoiceNumber && <span className="font-normal text-gray-600"> (their no. {aiFill.sourceInvoiceNumber})</span>}
                   </p>
                   <p className="text-xs text-gray-600 mt-0.5">

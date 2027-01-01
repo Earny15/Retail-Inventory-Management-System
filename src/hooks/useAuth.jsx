@@ -117,8 +117,14 @@ export function AuthProvider({ children }) {
     login,
     logout,
     isAuthenticated: !!user,
-    // Admins (Super Admin in the Users master) may do things others can't, such as reducing stock by hand
-    isAdmin: !!user && (user.is_super_admin === true || user.role_name === 'Super Admin'),
+    // Admins may do things others can't, such as reducing stock by hand. An admin is a Super Admin,
+    // anyone whose role name says Admin, or anyone who can manage users and roles (they could make
+    // themselves Super Admin anyway). The sidebar also shows "Admin" for accounts with no role.
+    isAdmin: !!user && (
+      user.is_super_admin === true ||
+      /admin/i.test(user.role_name || '') ||
+      permissions.user_role_master?.can_edit === true
+    ),
     hasPermission: (module, action) => {
       if (!user) return false
       if (user.is_super_admin) return true

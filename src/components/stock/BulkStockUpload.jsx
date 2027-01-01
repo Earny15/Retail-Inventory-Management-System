@@ -8,9 +8,9 @@ import Button from '../ui/Button'
 import { Spinner } from '../ui/Spinner'
 
 /**
- * Bulk stock upload: download a template of all SKUs, fill in New Stock,
- * upload it, check the preview, then confirm. New Stock replaces the
- * current stock; lowering stock needs an admin.
+ * Bulk stock upload: download a template of all SKUs with their stock filled
+ * in, change the numbers counted, upload it, check the preview, then confirm.
+ * A changed number replaces the stock; lowering stock needs an admin.
  */
 export default function BulkStockUpload({ skus, onDone, onClose }) {
   const { user, isAdmin } = useAuth()
@@ -96,8 +96,8 @@ export default function BulkStockUpload({ skus, onDone, onClose }) {
           <li className="flex gap-3">
             <span className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full bg-primary-100 text-xs font-semibold text-primary-700">2</span>
             <p className="flex-1">
-              Type the counted stock in the <b>New Stock</b> column, in the unit shown. It <b>replaces</b> the current stock
-              (10 → 20 makes it 20). Leave it empty for items you're not changing.
+              In the <b>Stock</b> column, change the number for the items you counted, in the unit shown. The number you
+              type <b>replaces</b> the stock (10 → 20 makes it 20). Leave the other rows as they are; they won't be touched.
               {!isAdmin && <span className="block mt-1 text-xs text-gray-500">Only an admin can lower stock; rows that lower stock will be skipped.</span>}
             </p>
           </li>
@@ -122,7 +122,7 @@ export default function BulkStockUpload({ skus, onDone, onClose }) {
     )
   }
 
-  const { changes, unchangedCount, blankCount, problems } = plan
+  const { changes, unchangedCount, blankCount, problems, hint } = plan
   return (
     <div className="space-y-4">
       {fileInput}
@@ -130,7 +130,7 @@ export default function BulkStockUpload({ skus, onDone, onClose }) {
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
         {[
           ['Will change', changes.length, 'text-primary-700 bg-primary-50'],
-          ['Same as now', unchangedCount, 'text-gray-700 bg-gray-50'],
+          ['Not changed', unchangedCount, 'text-gray-700 bg-gray-50'],
           ['Left empty', blankCount, 'text-gray-700 bg-gray-50'],
           ['Skipped', problems.length, problems.length ? 'text-amber-800 bg-amber-50' : 'text-gray-700 bg-gray-50']
         ].map(([label, n, cls]) => (
@@ -184,9 +184,14 @@ export default function BulkStockUpload({ skus, onDone, onClose }) {
           </table>
         </div>
       ) : (
-        <p className="flex items-center gap-1.5 rounded-lg bg-gray-50 p-3 text-sm text-gray-600">
-          <CheckCircle className="h-4 w-4 text-gray-400" />Nothing to change in this file.
-        </p>
+        <div className="flex items-start gap-1.5 rounded-lg bg-gray-50 p-3 text-sm text-gray-700">
+          <CheckCircle className="h-4 w-4 mt-0.5 flex-shrink-0 text-gray-400" />
+          <p>
+            {hint || (problems.length
+              ? 'Nothing can be saved from this file: see the skipped rows above.'
+              : 'No stock was changed in this file. Change the number in the Stock column for the items you counted, save the file, and upload it again.')}
+          </p>
+        </div>
       )}
 
       <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 pt-3 border-t">

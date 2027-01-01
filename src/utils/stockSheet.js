@@ -2,12 +2,15 @@
  * Bulk stock upload: the downloadable template, reading a filled-in sheet
  * (Excel or CSV), and working out what will change before anything is saved.
  *
- * Rows are matched to SKUs by SKU Code. "New Stock" replaces the current
- * stock; a blank New Stock leaves that SKU as it is. The stock is in each
- * SKU's main unit (the Unit column is there for reference only).
+ * The template lists every SKU with its stock already filled in; the user
+ * changes the numbers they counted, in place. A hidden column keeps the stock
+ * as it was at download, so only rows the user actually changed are saved:
+ * untouched rows never overwrite stock that invoices or inward changed since.
+ * Rows are matched to SKUs by SKU Code, and the number replaces the stock.
+ * The stock is in each SKU's main unit (the Unit column is for reference).
  */
 
-export const TEMPLATE_HEADERS = ['SKU Code', 'SKU Name', 'Unit', 'Current Stock', 'New Stock']
+export const TEMPLATE_HEADERS = ['SKU Code', 'SKU Name', 'Unit', 'Stock', 'Stock When Downloaded']
 
 const loadXlsx = () => import('xlsx') // only loaded when the bulk upload is used
 
@@ -22,23 +25,21 @@ const normHeader = (v) => norm(v).toLowerCase().replace(/[^a-z]/g, '')
  */
 export async function downloadStockTemplate(skus, stockBySku) {
   const XLSX = await loadXlsx()
-  const rows = skus.map(s => [
-    s.sku_code,
-    s.sku_name,
-    s.unit_of_measure || '',
-    Number(stockBySku[s.id]?.current_stock) || 0,
-    null
-  ])
+  const rows = skus.map(s => {
+    const stock = Number(stockBySku[s.id]?.current_stock) || 0
+    return [s.sku_code, s.sku_name, s.unit_of_measure || '', stock, stock]
+  })
   const sheet = XLSX.utils.aoa_to_sheet([TEMPLATE_HEADERS, ...rows])
-  sheet['!cols'] = [{ wch: 14 }, { wch: 42 }, { wch: 8 }, { wch: 14 }, { wch: 12 }]
+  // The last column is the stock at download, hidden so it isn't edited by mistake
+  sheet['!cols'] = [{ wch: 14 }, { wch: 42 }, { wch: 8 }, { wch: 12 }, { wch: 22, hidden: true }]
 
   const help = XLSX.utils.aoa_to_sheet([
     ['How to update stock with this sheet'],
     [''],
-    ['1. On the "Stock" sheet, type the counted stock in the New Stock column.'],
-    ['2. Leave New Stock empty for items you are not changing.'],
-    ['3. New Stock replaces the current stock: if Current Stock is 10 and you type 20, the stock becomes 20.'],
-    ['4. Type the stock in the unit shown in the Unit column.'],
+    ['1. On the "Stock" sheet, change the number in the Stock column for the items you counted.'],
+    ['2. The number you type replaces the stock: if Stock shows 10 and you type 20, the stock becomes 20.'],
+    ['3. Leave the other rows as they are. Rows you do not change are not touched.'],
+    ['4. Type the stock in the unit shown in the Unit column. To set an item to zero, type 0.'],
     ['5. Do not change the SKU Code column: it is how each row is matched to the item.'],
     ['6. Save the file and upload it in SKU Master → Bulk Stock Upload. You will see what changes before it is saved.']
   ])
@@ -80,46 +81,59 @@ function parseStockValue(raw) {
  *   skus        all SKUs ({ id, sku_code, sku_name, unit_of_measure })
  *   stockBySku  { [skuId]: { current_stock } }
  *   canReduce   whether this user may lower stock (admins only)
- * Returns { changes, unchangedCount, blankCount, problems }:
+ * Returns { changes, unchangedCount, blankCount, problems, hint }:
  *   changes   [{ sku, oldStock, newStock }] to be saved
  *   problems  [{ row, code, message }] rows that will be skipped
+ *   hint      a tip when the file looks filled in the wrong way, else ''
+ *
+ * Also reads the first version of the template (Current Stock + New Stock
+ * columns), where only New Stock counts.
  */
 export function planStockUpload(rows, skus, stockBySku, { canReduce }) {
   const headerIndex = rows.findIndex(r => r.some(c => normHeader(c) === 'skucode'))
   if (headerIndex === -1) throw new Error('Could not find the "SKU Code" column. Please use the downloaded template.')
   const header = rows[headerIndex].map(normHeader)
   const codeCol = header.indexOf('skucode')
-  const newCol = header.indexOf('newstock')
-  if (newCol === -1) throw new Error('Could not find the "New Stock" column. Please use the downloaded template.')
+  const oldTemplate = header.includes('newstock')
+  const stockCol = oldTemplate ? header.indexOf('newstock') : header.indexOf('stock')
+  const baseCol = header.indexOf('stockwhendownloaded')
+  if (stockCol === -1) throw new Error('Could not find the "Stock" column. Please use the downloaded template.')
 
   const skuByCode = new Map(skus.map(s => [normCode(s.sku_code), s]))
   const problems = []
   const candidates = []
   let blankCount = 0
+  let untouchedCount = 0
 
   rows.slice(headerIndex + 1).forEach((r, i) => {
     const rowNumber = headerIndex + i + 2 // as numbered in Excel
     const code = norm(r[codeCol])
-    const rawValue = r[newCol]
+    const rawValue = r[stockCol]
     if (norm(rawValue) === '') {
       if (code) blankCount++
       return
     }
-    if (!code) return problems.push({ row: rowNumber, code: '', message: 'New Stock is filled but SKU Code is empty' })
+    const value = parseStockValue(rawValue)
+    // Unchanged since download: leave it, even if the stock has moved since
+    const base = baseCol === -1 ? NaN : parseStockValue(r[baseCol])
+    if (Number.isFinite(base) && Number.isFinite(value) && round3(value) === round3(base)) {
+      untouchedCount++
+      return
+    }
+    if (!code) return problems.push({ row: rowNumber, code: '', message: 'Stock is filled but SKU Code is empty' })
     const sku = skuByCode.get(normCode(code))
     if (!sku) return problems.push({ row: rowNumber, code, message: 'No SKU with this code' })
-    const value = parseStockValue(rawValue)
     if (!Number.isFinite(value)) return problems.push({ row: rowNumber, code, message: `"${norm(rawValue)}" is not a number` })
     if (value < 0) return problems.push({ row: rowNumber, code, message: 'Stock cannot be negative' })
     candidates.push({ row: rowNumber, code, sku, newStock: round3(value) })
   })
 
-  // A SKU listed twice with a New Stock is ambiguous: skip it and say so
+  // A SKU listed twice with a value is ambiguous: skip it and say so
   const rowsBySku = new Map()
   for (const c of candidates) rowsBySku.set(c.sku.id, [...(rowsBySku.get(c.sku.id) || []), c.row])
 
   const changes = []
-  let unchangedCount = 0
+  let unchangedCount = untouchedCount
   const reported = new Set()
   for (const c of candidates) {
     const dupRows = rowsBySku.get(c.sku.id)
@@ -139,5 +153,10 @@ export function planStockUpload(rows, skus, stockBySku, { canReduce }) {
     changes.push({ sku: c.sku, oldStock, newStock: c.newStock })
   }
   problems.sort((a, b) => a.row - b.row)
-  return { changes, unchangedCount, blankCount, problems }
+
+  let hint = ''
+  if (oldTemplate && candidates.length === 0 && problems.length === 0) {
+    hint = 'This file uses the old template, where only the New Stock column is read, and it is empty. If you changed the Current Stock column, download the template again: the new one lets you change the stock in place.'
+  }
+  return { changes, unchangedCount, blankCount, problems, hint }
 }

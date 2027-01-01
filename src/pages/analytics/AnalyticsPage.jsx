@@ -350,7 +350,7 @@ function InventoryTab() {
         .select(`
           id, current_stock, average_cost, updated_at, sku_id,
           skus (
-            sku_code, sku_name, unit_of_measure, reorder_level,
+            sku_code, sku_name, unit_of_measure,
             sku_categories ( category_name )
           )
         `)
@@ -389,16 +389,15 @@ function InventoryTab() {
         qty,
         avgCost,
         stockValue: qty * avgCost,
-        reorderLevel: item.skus?.reorder_level || 0,
         unit: item.skus?.unit_of_measure || '-'
       }
     })
 
     const totalInventoryValue = stockRows.reduce((s, r) => s + r.stockValue, 0)
-    const lowStockAlerts = stockRows.filter(r => r.reorderLevel > 0 && r.qty > 0 && r.qty <= r.reorderLevel)
+    const outOfStock = stockRows.filter(r => r.qty <= 0)
     const deadStock = stockRows.filter(r => r.qty > 0 && !recentOutwardSkuIds.has(r.sku_id))
 
-    return { stockRows, totalInventoryValue, lowStockAlerts, deadStock }
+    return { stockRows, totalInventoryValue, outOfStock, deadStock }
   }, [data])
 
   if (isLoading) return <div className="flex justify-center py-12"><Spinner size="lg" /></div>
@@ -490,26 +489,26 @@ function InventoryTab() {
       </Card>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Low Stock Alerts */}
+        {/* Out of Stock */}
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
-              <AlertTriangle className="h-5 w-5 text-amber-600" />
-              Low Stock Alerts ({analytics.lowStockAlerts.length})
+              <AlertTriangle className="h-5 w-5 text-red-600" />
+              Out of Stock ({analytics.outOfStock.length})
             </CardTitle>
           </CardHeader>
           <CardContent>
-            {analytics.lowStockAlerts.length === 0 ? (
-              <p className="text-green-600 text-center py-6">All stock levels are healthy</p>
+            {analytics.outOfStock.length === 0 ? (
+              <p className="text-green-600 text-center py-6">Nothing is out of stock</p>
             ) : (
-              <div className="space-y-2">
-                {analytics.lowStockAlerts.map(item => (
-                  <div key={item.id} className="flex items-center justify-between p-3 bg-amber-50 rounded-lg">
+              <div className="space-y-2 max-h-80 overflow-y-auto">
+                {analytics.outOfStock.map(item => (
+                  <div key={item.id} className="flex items-center justify-between p-3 bg-red-50 rounded-lg">
                     <div className="min-w-0 flex-1">
                       <p className="font-medium text-sm truncate">{item.sku_name}</p>
-                      <p className="text-xs text-gray-500">Reorder at: {item.reorderLevel}</p>
+                      <p className="text-xs text-gray-500">{item.sku_code}</p>
                     </div>
-                    <Badge variant="warning">{item.qty} left</Badge>
+                    <Badge variant="danger">{item.qty} {item.unit}</Badge>
                   </div>
                 ))}
               </div>

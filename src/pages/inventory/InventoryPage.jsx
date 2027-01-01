@@ -80,7 +80,6 @@ export default function InventoryPage() {
             sku_code,
             sku_name,
             unit_of_measure,
-            reorder_level,
             category_id,
             sku_categories (
               id,
@@ -160,16 +159,13 @@ export default function InventoryPage() {
 
   const stockFilterOptions = [
     { value: null, label: 'All' },
-    { value: 'ok', label: 'OK' },
-    { value: 'low', label: 'Low Stock' },
+    { value: 'ok', label: 'In Stock' },
     { value: 'out', label: 'Out of Stock' }
   ]
 
   const getStockStatus = (item) => {
     const qty = item.current_stock ?? 0
-    const reorder = item.skus?.reorder_level ?? 0
     if (qty <= 0) return { label: 'Out of Stock', variant: 'danger' }
-    if (reorder > 0 && qty <= reorder) return { label: 'Low Stock', variant: 'warning' }
     return { label: 'In Stock', variant: 'success' }
   }
 
@@ -195,7 +191,6 @@ export default function InventoryPage() {
       if (stockFilter) {
         const status = getStockStatus(item)
         if (stockFilter === 'ok' && status.variant !== 'success') return false
-        if (stockFilter === 'low' && status.variant !== 'warning') return false
         if (stockFilter === 'out' && status.variant !== 'danger') return false
       }
 
@@ -308,7 +303,6 @@ export default function InventoryPage() {
                       <TableHeader>Category</TableHeader>
                       <TableHeader>Current Stock</TableHeader>
                       <TableHeader>Unit</TableHeader>
-                      <TableHeader>Reorder Level</TableHeader>
                       <TableHeader>Status</TableHeader>
                       <TableHeader>Last Updated</TableHeader>
                     </TableRow>
@@ -328,7 +322,6 @@ export default function InventoryPage() {
                           <TableCell>{sku?.sku_categories?.category_name || '-'}</TableCell>
                           <TableCell className="font-semibold">{item.current_stock ?? 0}</TableCell>
                           <TableCell>{sku?.unit_of_measure || '-'}</TableCell>
-                          <TableCell>{sku?.reorder_level ?? '-'}</TableCell>
                           <TableCell>
                             <Badge variant={status.variant}>{status.label}</Badge>
                           </TableCell>
@@ -444,9 +437,6 @@ export default function InventoryPage() {
                   <Badge variant={getStockStatus(selectedSku).variant}>
                     {getStockStatus(selectedSku).label}
                   </Badge>
-                </div>
-                <div className="mt-2 text-sm text-gray-500">
-                  Reorder Level: {selectedSku.skus?.reorder_level ?? 'Not set'}
                 </div>
                 {selectedSku.average_cost != null && (
                   <div className="mt-1 text-sm text-gray-500">

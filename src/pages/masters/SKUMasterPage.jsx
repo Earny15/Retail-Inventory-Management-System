@@ -1,4 +1,5 @@
 import { useState, useCallback } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -15,7 +16,9 @@ import { Badge } from '../../components/ui/Badge'
 import { Modal } from '../../components/ui/Modal'
 import { Table, TableHead, TableBody, TableRow, TableHeader, TableCell } from '../../components/ui/Table'
 import { Spinner } from '../../components/ui/Spinner'
-import { Plus, Search, Edit3, ToggleLeft, ToggleRight, Package, FolderPlus, Trash2 } from 'lucide-react'
+import AddStockForm from '../../components/stock/AddStockForm'
+import BulkStockUpload from '../../components/stock/BulkStockUpload'
+import { Plus, Search, Edit3, ToggleLeft, ToggleRight, Package, FolderPlus, Trash2, PackagePlus, Upload } from 'lucide-react'
 
 const uomOptions = [
   { value: 'PCS', label: 'PCS' }, { value: 'KGS', label: 'KGS' }, { value: 'MTR', label: 'MTR' },
@@ -38,10 +41,7 @@ const skuSchema = z.object({
   dimensions: z.string().optional().or(z.literal('')),
   gst_rate: z.coerce.number().min(0).max(28),
   selling_price: z.coerce.number().min(0).optional().or(z.literal('')),
-  hsn_code: z.string().optional().or(z.literal('')),
-  min_stock_level: z.coerce.number().min(0).optional().or(z.literal('')),
-  max_stock_level: z.coerce.number().min(0).optional().or(z.literal('')),
-  reorder_level: z.coerce.number().min(0).optional().or(z.literal(''))
+  hsn_code: z.string().optional().or(z.literal(''))
 })
 
 function CategoryManager({ categories, onCategoryCreated }) {
@@ -126,9 +126,7 @@ function SKUForm({ sku = null, onClose, onSubmit, isLoading, categories }) {
       category_id: sku?.category_id || '', unit_of_measure: sku?.unit_of_measure || 'PCS',
       secondary_uom: sku?.secondary_uom || '', conversion_factor: sku?.conversion_factor || '',
       weight_per_unit: sku?.weight_per_unit || '', dimensions: sku?.dimensions || '',
-      gst_rate: sku?.gst_rate ?? 18, selling_price: sku?.selling_price || '', hsn_code: sku?.hsn_code || '',
-      min_stock_level: sku?.min_stock_level || '', max_stock_level: sku?.max_stock_level || '',
-      reorder_level: sku?.reorder_level || ''
+      gst_rate: sku?.gst_rate ?? 18, selling_price: sku?.selling_price || '', hsn_code: sku?.hsn_code || ''
     }
   })
 
@@ -171,11 +169,6 @@ function SKUForm({ sku = null, onClose, onSubmit, isLoading, categories }) {
           onChange={(s) => setValue('gst_rate', s?.value ?? 18)} />
         <Input label="HSN Code" {...register('hsn_code')} />
       </div>
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <Input label="Min Stock Level" type="number" step="0.01" {...register('min_stock_level')} />
-        <Input label="Max Stock Level" type="number" step="0.01" {...register('max_stock_level')} />
-        <Input label="Reorder Level" type="number" step="0.01" {...register('reorder_level')} />
-      </div>
       <div className="flex flex-col sm:flex-row justify-end gap-3 pt-4 border-t">
         <Button variant="outline" type="button" onClick={onClose} className="w-full sm:w-auto">Cancel</Button>
         <Button type="submit" loading={isLoading} className="w-full sm:w-auto">{sku ? 'Update SKU' : 'Create SKU'}</Button>
@@ -192,6 +185,17 @@ export default function SKUMasterPage() {
   const [editingSKU, setEditingSKU] = useState(null)
   const [searchTerm, setSearchTerm] = useState('')
   const [categoryFilter, setCategoryFilter] = useState('')
+  const [stockSKU, setStockSKU] = useState(null) // SKU whose Add Stock popup is open
+  const [isBulkOpen, setIsBulkOpen] = useState(false)
+  const queryClient = useQueryClient()
+
+  const stockOf = (sku) => Number(sku.inventory?.[0]?.current_stock) || 0
+  // Stock shows on several pages; refresh them all after a manual change
+  const refreshStock = () => {
+    for (const key of ['skus', 'inventory', 'inventory-list', 'dashboard-out-of-stock', 'analytics-inventory']) {
+      queryClient.invalidateQueries({ queryKey: [key] })
+    }
+  }
 
   const filteredSKUs = skus.filter(sku => {
     const matchesSearch = !searchTerm || sku.sku_name.toLowerCase().includes(searchTerm.toLowerCase()) || sku.sku_code.toLowerCase().includes(searchTerm.toLowerCase())
@@ -203,9 +207,6 @@ export default function SKUMasterPage() {
     const cleaned = { ...data }
     if (cleaned.conversion_factor === '') delete cleaned.conversion_factor
     if (cleaned.weight_per_unit === '') delete cleaned.weight_per_unit
-    if (cleaned.min_stock_level === '') delete cleaned.min_stock_level
-    if (cleaned.max_stock_level === '') delete cleaned.max_stock_level
-    if (cleaned.reorder_level === '') delete cleaned.reorder_level
     if (cleaned.sku_code === '') delete cleaned.sku_code
     if (cleaned.dimensions === '') delete cleaned.dimensions
     if (cleaned.selling_price === '' || cleaned.selling_price === undefined) delete cleaned.selling_price
@@ -234,6 +235,11 @@ export default function SKUMasterPage() {
             <Button variant="outline" onClick={() => setIsCategoryModalOpen(true)} className="w-full sm:w-auto">
               <FolderPlus className="h-4 w-4 mr-2" />Categories
             </Button>
+            <PermissionGate module="sku_master" action="edit">
+              <Button variant="outline" onClick={() => setIsBulkOpen(true)} className="w-full sm:w-auto">
+                <Upload className="h-4 w-4 mr-2" />Bulk Stock Upload
+              </Button>
+            </PermissionGate>
             <PermissionGate module="sku_master" action="create">
               <Button onClick={() => { setEditingSKU(null); setIsModalOpen(true) }} className="w-full sm:w-auto"><Plus className="h-4 w-4 mr-2" />Add SKU</Button>
             </PermissionGate>
@@ -271,8 +277,7 @@ export default function SKUMasterPage() {
                   </TableHead>
                   <TableBody>
                     {filteredSKUs.map(sku => {
-                      const stock = sku.inventory?.[0]?.current_stock ?? 0
-                      const reorder = sku.reorder_level || 0
+                      const stock = stockOf(sku)
                       return (
                         <TableRow key={sku.id}>
                           <TableCell className="font-medium">{sku.sku_code}</TableCell>
@@ -285,9 +290,7 @@ export default function SKUMasterPage() {
                           <TableCell>
                             <div className="flex items-center gap-2">
                               <span>{stock}</span>
-                              {stock <= 0 ? <Badge variant="danger">Out</Badge> :
-                               stock <= reorder ? <Badge variant="warning">Low</Badge> :
-                               <Badge variant="success">OK</Badge>}
+                              {stock <= 0 ? <Badge variant="danger">Out</Badge> : <Badge variant="success">OK</Badge>}
                             </div>
                           </TableCell>
                           <TableCell>{sku.gst_rate}%</TableCell>
@@ -296,6 +299,10 @@ export default function SKUMasterPage() {
                           </TableCell>
                           <TableCell>
                             <div className="flex items-center gap-1">
+                              <PermissionGate module="sku_master" action="edit">
+                                <button onClick={() => setStockSKU(sku)} title="Add stock" aria-label={`Add stock: ${sku.sku_name}`}
+                                  className="p-1 text-gray-600 hover:text-green-700 rounded hover:bg-green-50"><PackagePlus className="h-4 w-4" /></button>
+                              </PermissionGate>
                               <PermissionGate module="sku_master" action="edit">
                                 <button onClick={() => { setEditingSKU(sku); setIsModalOpen(true) }}
                                   className="p-1 text-gray-600 hover:text-primary-600 rounded hover:bg-primary-50"><Edit3 className="h-4 w-4" /></button>
@@ -318,8 +325,7 @@ export default function SKUMasterPage() {
               {/* Mobile Cards */}
               <div className="md:hidden space-y-3">
                 {filteredSKUs.map((sku, index) => {
-                  const stock = sku.inventory?.[0]?.current_stock ?? 0
-                  const reorder = sku.reorder_level || 0
+                  const stock = stockOf(sku)
                   return (
                     <div key={sku.id} className={`rounded-xl p-4 space-y-2 border ${index % 2 === 0 ? 'bg-white border-gray-200' : 'bg-blue-50/40 border-blue-100'}`}>
                       <div className="flex items-start justify-between">
@@ -336,12 +342,16 @@ export default function SKUMasterPage() {
                         <span className="text-gray-600">| GST: {sku.gst_rate}%</span>
                       </div>
                       <div className="flex items-center gap-2 text-sm">
-                        <span className="text-gray-600">Stock: {stock}</span>
-                        {stock <= 0 ? <Badge variant="danger">Out</Badge> :
-                         stock <= reorder ? <Badge variant="warning">Low</Badge> :
-                         <Badge variant="success">OK</Badge>}
+                        <span className="text-gray-600">Stock: {stock} {sku.unit_of_measure}</span>
+                        {stock <= 0 ? <Badge variant="danger">Out</Badge> : <Badge variant="success">OK</Badge>}
                       </div>
-                      <div className="flex gap-2 pt-2 border-t border-gray-100">
+                      <div className="flex flex-wrap gap-x-4 gap-y-2 pt-2 border-t border-gray-100">
+                        <PermissionGate module="sku_master" action="edit">
+                          <button onClick={() => setStockSKU(sku)}
+                            className="flex items-center gap-1 text-sm text-green-700 hover:text-green-900">
+                            <PackagePlus className="h-3.5 w-3.5" /> Add Stock
+                          </button>
+                        </PermissionGate>
                         <PermissionGate module="sku_master" action="edit">
                           <button onClick={() => { setEditingSKU(sku); setIsModalOpen(true) }}
                             className="flex items-center gap-1 text-sm text-blue-600 hover:text-blue-800">
@@ -371,6 +381,20 @@ export default function SKUMasterPage() {
 
       <Modal isOpen={isCategoryModalOpen} onClose={() => setIsCategoryModalOpen(false)} title="Manage SKU Categories" size="lg">
         <CategoryManager categories={categories} onCategoryCreated={handleCategoryCreated} />
+      </Modal>
+
+      <Modal isOpen={!!stockSKU} onClose={() => setStockSKU(null)} title="Add Stock" size="sm">
+        {stockSKU && (
+          <AddStockForm key={stockSKU.id} sku={stockSKU} currentStock={stockOf(stockSKU)}
+            onCancel={() => setStockSKU(null)} onDone={() => { setStockSKU(null); refreshStock() }} />
+        )}
+      </Modal>
+
+      <Modal isOpen={isBulkOpen} onClose={() => setIsBulkOpen(false)} title="Bulk Stock Upload" size="lg">
+        {isBulkOpen && (
+          <BulkStockUpload skus={skus} onClose={() => setIsBulkOpen(false)}
+            onDone={() => { setIsBulkOpen(false); refreshStock() }} />
+        )}
       </Modal>
     </div>
   )

@@ -131,23 +131,20 @@ export default function DashboardPage() {
     refetchOnWindowFocus: false
   })
 
-  // Low stock alerts (using current_stock from inventory)
-  const { data: lowStockItems = [], isLoading: loadingLowStock } = useQuery({
-    queryKey: ['dashboard-low-stock'],
+  // Out-of-stock items (stock at zero or below)
+  const { data: outOfStockItems = [], isLoading: loadingOutOfStock } = useQuery({
+    queryKey: ['dashboard-out-of-stock'],
     queryFn: async () => {
       const { data, error } = await supabase
         .from('inventory')
         .select(`
           id, current_stock,
-          skus ( sku_code, sku_name, reorder_level, unit_of_measure )
+          skus ( sku_code, sku_name, unit_of_measure, is_active )
         `)
+        .lte('current_stock', 0)
 
       if (error) throw error
-
-      // Filter client-side: current_stock <= reorder_level and reorder_level > 0
-      return (data || []).filter(item =>
-        item.skus?.reorder_level > 0 && (item.current_stock || 0) <= item.skus.reorder_level
-      )
+      return (data || []).filter(item => item.skus && item.skus.is_active !== false)
     },
     refetchOnWindowFocus: false
   })
@@ -304,42 +301,41 @@ export default function DashboardPage() {
         </Card>
       </div>
 
-      {/* Low Stock Alerts */}
+      {/* Out of Stock */}
       <Card className="mt-6">
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
-            <AlertTriangle className="h-5 w-5 text-amber-600" />
-            Low Stock Alerts
+            <AlertTriangle className="h-5 w-5 text-red-600" />
+            Out of Stock
           </CardTitle>
         </CardHeader>
         <CardContent>
-          {loadingLowStock ? (
+          {loadingOutOfStock ? (
             <div className="flex justify-center py-6"><Spinner size="md" /></div>
-          ) : lowStockItems.length === 0 ? (
+          ) : outOfStockItems.length === 0 ? (
             <div className="text-center py-8 text-gray-500">
               <Package className="h-12 w-12 mx-auto mb-3 text-gray-300" />
-              <p className="font-medium">No low stock alerts</p>
-              <p className="text-sm">All inventory levels are healthy</p>
+              <p className="font-medium">Nothing is out of stock</p>
             </div>
           ) : (
             <div className="space-y-2">
-              {lowStockItems.slice(0, 10).map(item => (
-                <div key={item.id} className="flex items-center justify-between p-3 bg-amber-50 rounded-lg">
+              {outOfStockItems.slice(0, 10).map(item => (
+                <div key={item.id} className="flex items-center justify-between p-3 bg-red-50 rounded-lg">
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium text-gray-900 truncate">{item.skus?.sku_name}</p>
-                    <p className="text-xs text-gray-500">{item.skus?.sku_code} &middot; Reorder at {item.skus?.reorder_level}</p>
+                    <p className="text-xs text-gray-500">{item.skus?.sku_code}</p>
                   </div>
-                  <Badge variant={item.current_stock <= 0 ? 'danger' : 'warning'}>
+                  <Badge variant="danger">
                     {item.current_stock || 0} {item.skus?.unit_of_measure}
                   </Badge>
                 </div>
               ))}
-              {lowStockItems.length > 10 && (
+              {outOfStockItems.length > 10 && (
                 <button
                   onClick={() => navigate('/inventory')}
                   className="flex items-center gap-1 text-sm text-primary-600 hover:text-primary-700 font-medium mt-2"
                 >
-                  View all {lowStockItems.length} alerts
+                  View all {outOfStockItems.length} items
                   <ArrowRight className="h-4 w-4" />
                 </button>
               )}

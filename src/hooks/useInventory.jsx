@@ -18,7 +18,7 @@ export function useInventory() {
           *,
           sku:skus(
             id, sku_code, sku_name, unit_of_measure,
-            reorder_level, gst_rate, hsn_code, is_active,
+            gst_rate, hsn_code, is_active,
             category:sku_categories(category_name)
           )
         `)
@@ -28,23 +28,15 @@ export function useInventory() {
     }
   })
 
-  const lowStockItems = inventory.filter(item => {
-    if (!item.sku) return false
-    const reorder = item.sku.reorder_level || 0
-    return item.current_stock > 0 && item.current_stock <= reorder
-  })
-
   const outOfStockItems = inventory.filter(item => item.current_stock <= 0)
 
   return {
     inventory,
-    lowStockItems,
     outOfStockItems,
     isLoading,
     error,
     inventorySummary: {
       totalItems: inventory.length,
-      lowStockCount: lowStockItems.length,
       outOfStockCount: outOfStockItems.length,
     }
   }

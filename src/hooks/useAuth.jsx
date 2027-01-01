@@ -117,6 +117,8 @@ export function AuthProvider({ children }) {
     login,
     logout,
     isAuthenticated: !!user,
+    // Admins (Super Admin in the Users master) may do things others can't, such as reducing stock by hand
+    isAdmin: !!user && (user.is_super_admin === true || user.role_name === 'Super Admin'),
     hasPermission: (module, action) => {
       if (!user) return false
       if (user.is_super_admin) return true

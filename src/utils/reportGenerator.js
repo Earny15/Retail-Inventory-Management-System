@@ -176,15 +176,12 @@ export function generateInventoryReportPDF(inventory, { companyName }) {
   doc.text(`Total SKUs: ${inventory.length}`, 14, 33)
   doc.setTextColor(0)
 
-  const headers = [['#', 'SKU Code', 'SKU Name', 'Category', 'Current Stock', 'Unit', 'Available Stock', 'Reserved', 'Avg Cost', 'Stock Value', 'Reorder Level', 'Status', 'Last Updated']]
+  const headers = [['#', 'SKU Code', 'SKU Name', 'Category', 'Current Stock', 'Unit', 'Available Stock', 'Reserved', 'Avg Cost', 'Stock Value', 'Status', 'Last Updated']]
 
   const rows = inventory.map((item, i) => {
     const sku = item.skus
     const qty = item.current_stock ?? 0
-    const reorder = sku?.reorder_level ?? 0
-    let status = 'In Stock'
-    if (qty <= 0) status = 'Out of Stock'
-    else if (reorder > 0 && qty <= reorder) status = 'Low Stock'
+    const status = qty <= 0 ? 'Out of Stock' : 'In Stock'
 
     return [
       i + 1,
@@ -197,7 +194,6 @@ export function generateInventoryReportPDF(inventory, { companyName }) {
       item.reserved_stock ?? 0,
       formatCurrency(item.average_cost),
       formatCurrency((item.current_stock || 0) * (item.average_cost || 0)),
-      sku?.reorder_level ?? '-',
       status,
       item.updated_at ? new Date(item.updated_at).toLocaleDateString('en-IN') : '-'
     ]
@@ -209,7 +205,7 @@ export function generateInventoryReportPDF(inventory, { companyName }) {
   const totalStock = inventory.reduce((sum, item) => sum + (item.current_stock || 0), 0)
 
   rows.push([
-    '', '', '', 'TOTAL', totalStock, '', '', '', '', formatCurrency(totalStockValue), '', '', ''
+    '', '', '', 'TOTAL', totalStock, '', '', '', '', formatCurrency(totalStockValue), '', ''
   ])
 
   autoTable(doc, {
@@ -225,10 +221,9 @@ export function generateInventoryReportPDF(inventory, { companyName }) {
         data.cell.styles.fillColor = [219, 234, 254]
       }
       // Color stock status
-      if (data.column.index === 11 && data.row.index < rows.length - 1) {
+      if (data.column.index === 10 && data.row.index < rows.length - 1) {
         const val = data.cell.raw
         if (val === 'Out of Stock') data.cell.styles.textColor = [220, 38, 38]
-        else if (val === 'Low Stock') data.cell.styles.textColor = [217, 119, 6]
         else data.cell.styles.textColor = [22, 163, 74]
       }
     }
@@ -241,15 +236,12 @@ export function generateInventoryReportPDF(inventory, { companyName }) {
  * Generate Inventory Report as CSV
  */
 export function generateInventoryReportCSV(inventory) {
-  const headers = ['#', 'SKU Code', 'SKU Name', 'Category', 'Current Stock', 'Unit', 'Available Stock', 'Reserved Stock', 'Avg Cost', 'Stock Value', 'Last Purchase Cost', 'Reorder Level', 'Status', 'Last Updated']
+  const headers = ['#', 'SKU Code', 'SKU Name', 'Category', 'Current Stock', 'Unit', 'Available Stock', 'Reserved Stock', 'Avg Cost', 'Stock Value', 'Last Purchase Cost', 'Status', 'Last Updated']
 
   const rows = inventory.map((item, i) => {
     const sku = item.skus
     const qty = item.current_stock ?? 0
-    const reorder = sku?.reorder_level ?? 0
-    let status = 'In Stock'
-    if (qty <= 0) status = 'Out of Stock'
-    else if (reorder > 0 && qty <= reorder) status = 'Low Stock'
+    const status = qty <= 0 ? 'Out of Stock' : 'In Stock'
 
     return [
       i + 1,
@@ -263,7 +255,6 @@ export function generateInventoryReportCSV(inventory) {
       item.average_cost || 0,
       ((item.current_stock || 0) * (item.average_cost || 0)).toFixed(2),
       item.last_purchase_cost || 0,
-      sku?.reorder_level ?? '',
       status,
       item.updated_at ? new Date(item.updated_at).toLocaleDateString('en-IN') : ''
     ]
